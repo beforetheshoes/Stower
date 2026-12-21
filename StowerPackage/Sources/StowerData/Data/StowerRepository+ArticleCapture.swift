@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -20,7 +21,9 @@ extension StowerRepository {
                 throw ArticleCaptureRepositoryError.incompleteChunkSet
             }
 
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 // The manifest is only published after every replacement chunk
                 // is present in the same transaction.
@@ -102,6 +105,9 @@ extension StowerRepository {
         database: any DatabaseWriter
     ) -> @Sendable (UUID, UUID, Int) async throws -> Void {
         { itemID, captureID, version in
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 guard try SavedItemContentLocalTable.find(itemID).fetchOne(db) != nil else { return }
                 try SavedItemContentLocalTable
@@ -109,7 +115,7 @@ extension StowerRepository {
                     .update {
                         $0.captureID = #bind(captureID)
                         $0.captureVersion = version
-                        $0.updatedAt = Date.now
+                        $0.updatedAt = now
                     }
                     .execute(db)
             }

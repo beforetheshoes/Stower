@@ -1,11 +1,12 @@
 import Dependencies
+import DependenciesTestSupport
 import Foundation
 import SQLiteData
 @testable import StowerData
 @testable import StowerFeature
 import Testing
 
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct StorageMaintenanceTests {
     @Test
     func clearDeadImageAssetBlobs_removesLegacyRows() async throws {
@@ -119,7 +120,7 @@ struct StorageMaintenanceTests {
     }
 }
 
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct OrphanSweepTests {
     private func makeFixture() throws -> (database: any DatabaseWriter, repository: StowerRepository) {
         let database = try StowerDatabase.makeDatabase()

@@ -44,10 +44,12 @@ struct LibraryPendingSaveRow: View {
     }
 
     private var status: String {
-        if !save.isProcessing {
-            "Waiting to save…"
-        } else if save.kind == .url {
+        // An article's text is fetched as soon as it is queued, whether or
+        // not the queue has reached it, so a URL is never just waiting.
+        if save.kind == .url {
             "Saving…"
+        } else if !save.isProcessing {
+            "Waiting to import…"
         } else {
             "Importing…"
         }

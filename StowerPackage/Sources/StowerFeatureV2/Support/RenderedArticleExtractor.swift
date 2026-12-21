@@ -15,6 +15,14 @@ struct RenderedArticleExtraction: Equatable, Sendable {
     var warnings: [String]
 }
 
+extension MozillaReadabilityResult {
+    /// The bundled Mozilla Readability library, to run inside a page.
+    static func scriptSource() -> String? {
+        guard let url = Bundle.module.url(forResource: "Readability", withExtension: "js") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+}
+
 struct MozillaReadabilityResult: Codable, Equatable, Sendable {
     var title: String?
     var byline: String?
@@ -128,6 +136,7 @@ enum RenderedArticleExtractor {
         let root = try selectRoot(document, readability: readability, sourceURL: sourceURL)
         let article = root.copy() as! Element
         try sanitize(article, sourceURL: sourceURL)
+        try removeLeadingTitleHeading(article, title: metadata.title)
         try addBlockIndices(article)
 
         let articleText = try article.text().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -135,12 +144,12 @@ enum RenderedArticleExtractor {
         guard articleText.count >= 40 || hasSemanticMedia else {
             throw URLIngestionError.noExtractableContent
         }
-        let firstImage = try article.select("img[src]").first()?.attr("abs:src")
+        let firstImage = try article.select("img[src]").array().first(where: couldBeHero)?.attr("abs:src")
 
         let title = metadata.title
         let header = makeHeader(
             title: title,
-            deck: metadata.deck,
+            deck: metadata.deck.flatMap { repeatsOpening($0, of: articleText) ? nil : $0 },
             author: metadata.author,
             published: metadata.publishedRaw,
             siteName: metadata.siteName
@@ -171,6 +180,34 @@ enum RenderedArticleExtractor {
             isInteractive: isInteractive,
             warnings: []
         )
+    }
+
+    /// Whether an image in the article could stand as its lead image when
+    /// the page names none. The first image is often not a picture at all:
+    /// a title set as a graphic, a navigation image map, a spacer. Those say
+    /// so in their markup, and blown up to the width of the page they are
+    /// worse than no image.
+    static func couldBeHero(_ image: Element) -> Bool {
+        guard !image.hasAttr("usemap"), !image.hasAttr("ismap") else { return false }
+        for (attribute, minimum) in [("width", 200), ("height", 100)] {
+            let declared = (try? image.attr(attribute))?.trimmingCharacters(in: .whitespaces) ?? ""
+            if let size = Int(declared), size < minimum {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Whether `deck` is just the start of the article. Pages without a
+    /// standfirst get their first paragraph offered as one, and the reader
+    /// then opened with the same paragraph twice.
+    static func repeatsOpening(_ deck: String, of articleText: String) -> Bool {
+        func normalized(_ text: some StringProtocol) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        }
+        let opening = normalized(deck).prefix(80)
+        guard opening.count >= 20 else { return false }
+        return normalized(articleText.prefix(1200)).contains(opening)
     }
 
     private struct Metadata {
@@ -313,6 +350,26 @@ enum RenderedArticleExtractor {
         return candidates.max { ((try? score($0)) ?? -.infinity) < ((try? score($1)) ?? -.infinity) }
             ?? document.body()
             ?? document
+    }
+
+    /// Removes the article's own headline when it only repeats the title.
+    ///
+    /// The reader page opens with a header of its own, so an `<h1>` at the
+    /// top of the article saying the same thing showed the title twice. The
+    /// reader document drops that heading (`removeLeadingTitleRepeat`); doing
+    /// the same here also keeps the page's block numbers in step with the
+    /// document's, which reading position and listening both rely on.
+    private static func removeLeadingTitleHeading(_ article: Element, title: String) throws {
+        let wanted = comparableHeadingText(title)
+        guard !wanted.isEmpty, let heading = try article.select("h1").first() else { return }
+        let text = try heading.text()
+        guard comparableHeadingText(text) == wanted else { return }
+        // Only at the top: a later heading that echoes the title is prose.
+        let articleText = try article.text()
+        guard let range = articleText.range(of: text),
+              articleText.distance(from: articleText.startIndex, to: range.lowerBound) <= 120
+        else { return }
+        try heading.remove()
     }
 
     private static func semanticOverlap(_ element: Element, _ needle: String) -> Double {

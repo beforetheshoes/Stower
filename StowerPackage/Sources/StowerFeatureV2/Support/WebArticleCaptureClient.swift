@@ -38,6 +38,15 @@ extension DependencyValues {
     }
 }
 
+/// What a capture can hand over before it is finished.
+public enum WebCaptureProgress {
+    /// Called with the article's text as soon as the rendered page has it,
+    /// while the capture goes on to wait for images and build its archives.
+    /// A page whose article only exists after its scripts run has no other
+    /// way to be read before the capture is done.
+    @TaskLocal public static var onText: (@Sendable (IngestionResult) async -> Void)?
+}
+
 enum WebCaptureDOMProbe {
     static let deliveredTextJavaScript = "document.body ? document.body.textContent : ''"
 
@@ -119,7 +128,13 @@ private final class WebArticleCaptureSession {
             warnings.append("The page did not finish loading within 30 seconds; content that had rendered was saved.")
         }
 
+        // Most pages have their text by now; one drawn by scripts has it
+        // once the page stops changing.
+        var reportedText = await reportText(sourceURL: sourceURL)
         let settled = await waitForDOMQuiet()
+        if !reportedText {
+            reportedText = await reportText(sourceURL: sourceURL)
+        }
         if !settled {
             completeness = .partial
             warnings.append("The page kept changing while it was saved; late-loading media may be missing.")
@@ -149,19 +164,7 @@ private final class WebArticleCaptureSession {
 
         // ReaderDocument remains a derived index for listening/search/AI. The
         // actual reader renders the archive built from the preserved DOM.
-        var indexed = try await ExtractionPipelineClient.live.extract(extraction.readerHTML, finalURL)
-        indexed.title = extraction.title
-        indexed.sourceURL = sourceURL.absoluteString
-        indexed.canonicalURL = extraction.canonicalURL ?? finalURL.absoluteString
-        indexed.author = extraction.author
-        indexed.publishedAt = extraction.publishedAt
-        indexed.siteName = extraction.siteName
-        indexed.heroImageURL = extraction.heroImageURL
-        indexed.plainText = extraction.plainText
-        indexed.excerpt = String(extraction.plainText.prefix(220))
-        indexed.readingTimeMinutes = estimateReadingTime(text: extraction.plainText)
-        indexed.hasRichMedia = indexed.hasRichMedia || extraction.isInteractive
-        indexed.renderFormat = extraction.isInteractive ? .webView : .structuredV1
+        var indexed = try await extraction.indexedResult(sourceURL: sourceURL, finalURL: finalURL)
         indexed.processingState = completeness == .complete ? .ready : .partial
         indexed.processingError = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         indexed.sourceHTML = renderedHTML
@@ -199,6 +202,29 @@ private final class WebArticleCaptureSession {
         )
         indexed.webCapture = artifact
         return CapturedWebArticle(ingestion: indexed, artifact: artifact)
+    }
+
+    /// Hands the article's text, as rendered so far, to whoever asked for
+    /// it. Returns whether there was enough of it to hand over.
+    private func reportText(sourceURL: URL) async -> Bool {
+        guard let onText = WebCaptureProgress.onText else { return true }
+        let finalURL = webView.url ?? sourceURL
+        guard let readability = try? await runMozillaReadability(),
+              let renderedHTML = try? await javascriptString("document.documentElement.outerHTML"),
+              let extraction = try? RenderedArticleExtractor.extract(
+                  renderedHTML: renderedHTML,
+                  sourceURL: finalURL,
+                  readability: readability
+              ),
+              extraction.plainText.count >= ReadableTextClient.minimumTextLength,
+              var result = try? await extraction.indexedResult(sourceURL: sourceURL, finalURL: finalURL),
+              !result.document.blocks.isEmpty
+        else { return false }
+        result.renderFormat = .structuredV1
+        result.sourceHTML = ""
+        result.processingError = nil
+        await onText(result)
+        return true
     }
 
     private func normalizeRenderedResources() async throws {
@@ -319,9 +345,7 @@ private final class WebArticleCaptureSession {
     }
 
     private func runMozillaReadability() async throws -> MozillaReadabilityResult? {
-        guard let scriptURL = Bundle.module.url(forResource: "Readability", withExtension: "js"),
-              let source = try? String(contentsOf: scriptURL, encoding: .utf8)
-        else { return nil }
+        guard let source = MozillaReadabilityResult.scriptSource() else { return nil }
         try await javascriptVoid(source)
         let json = try await javascriptString("""
             (() => {
@@ -438,10 +462,15 @@ private final class WebArticleCaptureSession {
 /// default description is raw Swift internals ("The operation couldn't be
 /// completed. (StowerFeature.(unknown context at $10686a9c4)
 /// .CaptureNavigationError error 1.)"), which tells nobody anything.
-private enum CaptureNavigationError: Error, LocalizedError {
+private enum CaptureNavigationError: Error, LocalizedError, ConnectivityFailureReporting {
     case timeout
     case navigationFailed(Error)
     case loadRejected
+
+    var isConnectivityFailure: Bool {
+        guard case .navigationFailed(let underlying) = self else { return false }
+        return StowerFeature.isConnectivityFailure(underlying)
+    }
 
     var errorDescription: String? {
         switch self {

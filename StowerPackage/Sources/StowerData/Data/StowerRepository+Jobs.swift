@@ -61,33 +61,21 @@ extension StowerRepository {
             guard hasWork else { return nil }
 
             return try await database.write { db in
-                let staleBefore = now.addingTimeInterval(-600)
-                try IngestionJobLocalTable
-                    .where { $0.status.eq(IngestionJob.Status.processing.rawValue) }
-                    .where { $0.claimedAt < #bind(staleBefore as Date?) }
-                    .where { $0.attemptCount < 3 }
-                    .update {
-                        $0.status = IngestionJob.Status.queued.rawValue
-                        $0.claimedAt = nil as Date?
-                    }
-                    .execute(db)
+                try recoverStaleClaims(db, now: now)
 
-                try IngestionJobLocalTable
-                    .where { $0.status.eq(IngestionJob.Status.processing.rawValue) }
-                    .where { $0.claimedAt < #bind(staleBefore as Date?) }
-                    .where { $0.attemptCount >= 3 }
-                    .update {
-                        $0.status = IngestionJob.Status.failed.rawValue
-                        $0.claimedAt = nil as Date?
-                        $0.lastError = #bind("Import interrupted before it could finish." as String?)
-                    }
-                    .execute(db)
-
-                let nextJob = IngestionJobLocalTable
+                // Something the user just asked to save goes ahead of the
+                // queue's own upkeep. Uploads, downloads and hydration are
+                // queued by the dozen after a sync, and in strict arrival
+                // order a new article waited behind every one of them.
+                let claimable = IngestionJobLocalTable
                     .where { $0.status.eq(IngestionJob.Status.queued.rawValue) }
                     .where { $0.attemptCount < 3 }
-                    .order { $0.createdAt }
-                guard let row = try nextJob.fetchOne(db) else { return nil }
+                let userSave = try claimable
+                    .where { $0.kind.in(IngestionJob.Kind.userSaves.map(\.rawValue)) }
+                    .order(by: \.createdAt)
+                    .fetchOne(db)
+                let oldest = try userSave ?? claimable.order(by: \.createdAt).fetchOne(db)
+                guard let row = oldest else { return nil }
 
                 try IngestionJobLocalTable
                     .find(row.id)
@@ -109,6 +97,16 @@ extension StowerRepository {
         }
     }
 
+    static func _fetchPendingSaves(
+        database: any DatabaseWriter
+    ) -> @Sendable () async throws -> [PendingSave] {
+        {
+            try await database.read { db in
+                try PendingSavesRequest().fetch(db)
+            }
+        }
+    }
+
     static func _claimNextIngestionJobOfKind(
         database: any DatabaseWriter
     ) -> @Sendable (IngestionJob.Kind, Date) async throws -> IngestionJob? {
@@ -125,29 +123,7 @@ extension StowerRepository {
             guard hasWork else { return nil }
 
             return try await database.write { db in
-                let staleBefore = now.addingTimeInterval(-600)
-                try IngestionJobLocalTable
-                    .where { $0.kind.eq(kind.rawValue) }
-                    .where { $0.status.eq(IngestionJob.Status.processing.rawValue) }
-                    .where { $0.claimedAt < #bind(staleBefore as Date?) }
-                    .where { $0.attemptCount < 3 }
-                    .update {
-                        $0.status = IngestionJob.Status.queued.rawValue
-                        $0.claimedAt = nil as Date?
-                    }
-                    .execute(db)
-
-                try IngestionJobLocalTable
-                    .where { $0.kind.eq(kind.rawValue) }
-                    .where { $0.status.eq(IngestionJob.Status.processing.rawValue) }
-                    .where { $0.claimedAt < #bind(staleBefore as Date?) }
-                    .where { $0.attemptCount >= 3 }
-                    .update {
-                        $0.status = IngestionJob.Status.failed.rawValue
-                        $0.claimedAt = nil as Date?
-                        $0.lastError = #bind("Import interrupted before it could finish." as String?)
-                    }
-                    .execute(db)
+                try recoverStaleClaims(db, now: now, kind: kind)
 
                 let nextJob = IngestionJobLocalTable
                     .where { $0.kind.eq(kind.rawValue) }
@@ -199,7 +175,11 @@ extension StowerRepository {
     ) -> @Sendable (UUID, String, Date) async throws -> Void {
         { id, message, _ in
             try await database.write { db in
-                guard let row = try IngestionJobLocalTable.find(id).fetchOne(db) else { return }
+                // A save closed while it ran, because its article was deleted,
+                // must not be queued again by the way it ended.
+                guard let row = try IngestionJobLocalTable.find(id).fetchOne(db),
+                      row.status != IngestionJob.Status.completed.rawValue
+                else { return }
                 try IngestionJobLocalTable
                     .find(id)
                     .update {
@@ -316,6 +296,35 @@ extension StowerRepository {
                     .execute(db)
             }
         }
+    }
+
+    /// Closes the failed saves of an article that has since been saved some
+    /// other way (Refresh in the reader), so the app stops reporting an
+    /// import that needs attention for a page it now has.
+    static func settleFailedSaves(db: Database, itemID: UUID, now: Date) throws {
+        let failed = try IngestionJobLocalTable
+            .where { $0.status.eq(IngestionJob.Status.failed.rawValue) }
+            .where { $0.kind.eq(IngestionJob.Kind.url.rawValue) }
+            .fetchAll(db)
+        guard !failed.isEmpty else { return }
+        let sourceKey = normalizedURLKey(try SavedItemSyncTable.find(itemID).fetchOne(db)?.sourceURL)
+        let settled = failed
+            .filter { job in
+                let payload = job.payload.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let key = normalizedURLKey(payload) else { return false }
+                return key == sourceKey || stableItemID(from: payload) == itemID
+            }
+            .map(\.id)
+        guard !settled.isEmpty else { return }
+        try IngestionJobLocalTable
+            .where { $0.id.in(settled) }
+            .update {
+                $0.status = IngestionJob.Status.completed.rawValue
+                $0.claimedAt = nil as Date?
+                $0.processedAt = #bind(now as Date?)
+                $0.lastError = nil as String?
+            }
+            .execute(db)
     }
 
     private static func ingestionJob(from row: IngestionJobLocalTable) -> IngestionJob? {
@@ -634,6 +643,11 @@ extension StowerRepository {
         }
     }
 
+    /// How long a newly synced article is given for its capture to arrive
+    /// from the device that saved it before this device fetches the page
+    /// itself.
+    static let hydrationGracePeriod: TimeInterval = 5 * 60
+
     static func _enqueueHydrationJobsForMissingContent(database: any DatabaseWriter) -> @Sendable () async throws -> Int {
         { () async throws -> Int in
             @Dependency(\.date.now)
@@ -656,11 +670,23 @@ extension StowerRepository {
             // content row in full — documentJSON and sourceHTML for the whole
             // library — just to collect IDs, which kept a read lock open for
             // seconds on a large library and is what iOS killed the app over.
+            //
+            // An article saved moments ago on another device arrives here
+            // before its capture does: that device is still making it. Asking
+            // for the page again now would fetch it a second time and can
+            // produce a different copy than the one about to sync, so a new
+            // article with no capture yet is left for a later scan. One with
+            // a capture is installed straight away.
+            let settledBefore = now.addingTimeInterval(-StowerRepository.hydrationGracePeriod)
             let pending: [(id: UUID, url: String)] = try await database.read { db in
                 try SavedItemSyncTable
                     .where { !$0.isArchived }
                     .where { $0.sourceURL.isNot(nil) }
                     .where { !$0.id.in(SavedItemContentLocalTable.select(\.itemID)) }
+                    .where {
+                        $0.createdAt < settledBefore
+                            || $0.id.in(SavedArticleCaptureSyncTable.select(\.itemID))
+                    }
                     .select { ($0.id, $0.sourceURL) }
                     .fetchAll(db)
                     .compactMap { id, url in

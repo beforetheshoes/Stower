@@ -1,4 +1,5 @@
 import CryptoKit
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -140,9 +141,9 @@ extension StowerRepository {
         switch status {
         case "available":
             return .ready
-        case "partial":
+        case "partial", ProvisionalContentStatus.captureFailed:
             return .partial
-        case "downloading":
+        case "downloading", ProvisionalContentStatus.capturePending:
             return .extracting
         case "failed":
             return .failed
@@ -177,6 +178,7 @@ extension StowerRepository {
         itemID: UUID,
         result: IngestionResult,
         now: Date,
+        uuid: UUIDGenerator,
         updateLocalStatus: String
     ) throws {
         let documentJSON = try String(bytes: JSONEncoder().encode(result.document), encoding: .utf8) ?? ""
@@ -295,7 +297,7 @@ extension StowerRepository {
             try SavedMediaLocalTable
                 .insert {
                     SavedMediaLocalTable.Draft(
-                        id: UUID(),
+                        id: uuid(),
                         itemID: itemID,
                         kind: descriptor.kind.rawValue,
                         sourceURL: descriptor.sourceURL,
@@ -318,7 +320,7 @@ extension StowerRepository {
             try SavedEmbedLocalTable
                 .insert {
                     SavedEmbedLocalTable.Draft(
-                        id: UUID(),
+                        id: uuid(),
                         itemID: itemID,
                         provider: embed.provider,
                         embedURL: embed.embedURL,

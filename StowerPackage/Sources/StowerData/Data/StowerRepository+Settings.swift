@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -18,6 +19,11 @@ extension StowerRepository {
 
     static func _saveSettings(database: any DatabaseWriter) -> @Sendable (ImageDownloadSettings) async throws -> Void {
         { (settings: ImageDownloadSettings) async throws in
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
+            @Dependency(\.uuid)
+            var uuid
             try await database.write { db in
                 if let existing: ImageDownloadSettingsLocalTable = try ImageDownloadSettingsLocalTable.fetchOne(db) {
                     try ImageDownloadSettingsLocalTable
@@ -25,17 +31,17 @@ extension StowerRepository {
                         .update {
                             $0.globalAutoDownload = settings.globalAutoDownload
                             $0.askForNewSources = settings.askForNewSources
-                            $0.updatedAt = Date.now
+                            $0.updatedAt = now
                         }
                         .execute(db)
                 } else {
                     try ImageDownloadSettingsLocalTable
                         .insert {
                             ImageDownloadSettingsLocalTable.Draft(
-                                id: UUID(),
+                                id: uuid(),
                                 globalAutoDownload: settings.globalAutoDownload,
                                 askForNewSources: settings.askForNewSources,
-                                updatedAt: .now
+                                updatedAt: now
                             )
                         }
                         .execute(db)
@@ -67,6 +73,11 @@ extension StowerRepository {
     static func _saveReaderAppearanceSettings(database: any DatabaseWriter) -> @Sendable (ReaderAppearanceSettings) async throws -> Void {
         { (settings: ReaderAppearanceSettings) async throws in
             let clamped = settings.clamped()
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
+            @Dependency(\.uuid)
+            var uuid
             try await database.write { db in
                 if let existing: ReaderAppearanceSettingsLocalTable = try ReaderAppearanceSettingsLocalTable.fetchOne(db) {
                     try ReaderAppearanceSettingsLocalTable
@@ -80,14 +91,14 @@ extension StowerRepository {
                             $0.primaryAccent = clamped.primaryAccent.rawValue
                             $0.secondaryAccent = clamped.secondaryAccent.rawValue
                             $0.lineWidth = clamped.lineWidth
-                            $0.updatedAt = Date.now
+                            $0.updatedAt = now
                         }
                         .execute(db)
                 } else {
                     try ReaderAppearanceSettingsLocalTable
                         .insert {
                             ReaderAppearanceSettingsLocalTable.Draft(
-                                id: UUID(),
+                                id: uuid(),
                                 fontSize: clamped.fontSize,
                                 fontStyle: clamped.fontStyle.rawValue,
                                 lineSpacing: clamped.lineSpacing,
@@ -96,7 +107,7 @@ extension StowerRepository {
                                 primaryAccent: clamped.primaryAccent.rawValue,
                                 secondaryAccent: clamped.secondaryAccent.rawValue,
                                 lineWidth: clamped.lineWidth,
-                                updatedAt: .now
+                                updatedAt: now
                             )
                         }
                         .execute(db)

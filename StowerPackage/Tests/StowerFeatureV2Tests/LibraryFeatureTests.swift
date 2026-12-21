@@ -10,7 +10,12 @@ import Testing
 /// against a real (temporary) database and assert on what observation
 /// delivers rather than on hand-rolled reload actions.
 @MainActor
-@Suite(.dependencies { try $0.bootstrapStowerDatabase(enableSync: false) })
+@Suite(
+    .dependencies {
+        try $0.bootstrapStowerDatabase(enableSync: false)
+        $0.controlRepositoryWrites()
+    }
+)
 struct LibraryFeatureTests {
     @Dependency(\.stowerRepository)
     var repository

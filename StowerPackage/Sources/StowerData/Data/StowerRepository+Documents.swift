@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -42,7 +43,9 @@ extension StowerRepository {
 
     static func _saveReaderDocument(database: any DatabaseWriter) -> @Sendable (UUID, ReaderDocument, String) async throws -> Void {
         { (id: UUID, document: ReaderDocument, plainText: String) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             let json = try String(bytes: JSONEncoder().encode(document), encoding: .utf8) ?? ""
             let hash = sha256Hex(plainText)
             try await database.write { db in
@@ -86,7 +89,9 @@ extension StowerRepository {
         database: any DatabaseWriter
     ) -> @Sendable (UUID, String, Int, String) async throws -> Void {
         { (id: UUID, quality: String, promptVersion: Int, text: String) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 guard let content = try SavedItemContentLocalTable.find(id).fetchOne(db) else { return }
                 let cacheID = "\(id.uuidString.lowercased()):\(quality)"
@@ -110,14 +115,18 @@ extension StowerRepository {
 
     static func _upsertMedia(database: any DatabaseWriter) -> @Sendable ([MediaDescriptor], UUID) async throws -> Void {
         { (media: [MediaDescriptor], itemID: UUID) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
+            @Dependency(\.uuid)
+            var uuid
             try await database.write { db in
                 try SavedMediaLocalTable.where { $0.itemID.eq(itemID) }.delete().execute(db)
                 for descriptor in media {
                     try SavedMediaLocalTable
                         .insert {
                             SavedMediaLocalTable.Draft(
-                                id: UUID(),
+                                id: uuid(),
                                 itemID: itemID,
                                 kind: descriptor.kind.rawValue,
                                 sourceURL: descriptor.sourceURL,

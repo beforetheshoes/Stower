@@ -214,7 +214,10 @@ public struct ReaderWebView: View {
             updateCSS(appearance)
         }
         .onChange(of: session.page?.isLoading) { _, isLoading in
-            if isLoading == false {
+            // The first load is followed by `show`. This is for what comes
+            // after it: a link inside a saved original page loads a new
+            // document, which needs the runtime installed again.
+            if isLoading == false, session.isRevealed {
                 Task { await finishLoading() }
             }
         }
@@ -245,7 +248,6 @@ public struct ReaderWebView: View {
     private func finishLoading() async {
         guard let page = session.page else { return }
         let loadKey = session.loadKey
-
         await ReaderWebPageFactory.installContentTapHandler(on: page)
         if usesNativeCapture && !isWebViewFormat {
             // Captured articles carry no runtime of their own.
@@ -257,7 +259,12 @@ public struct ReaderWebView: View {
         }
         guard session.loadKey == loadKey, session.page === page else { return }
 
-        updateCSS(appearance)
+        // The stylesheet sets the size of everything above the reading
+        // position, so it has to be in place before that position is found.
+        if let css = readerCSS(appearance) {
+            await ReaderWebPageFactory.updateCSS(css, on: page)
+        }
+        guard session.loadKey == loadKey, session.page === page else { return }
         // Structured documents bake their restore into the HTML and are
         // already positioned; captured articles restore here.
         if usesNativeCapture && !isWebViewFormat {
@@ -289,33 +296,53 @@ public struct ReaderWebView: View {
             ? ArticleCapturePackage.archiveURL(for: itemID, original: isWebViewFormat)
             : nil
 
-        // The inputs are read here, on the main actor; the HTML is built
-        // off it.
-        let currentHTML = await htmlSourceProvider().build()
-        guard Task.isCancelled == false, session.loadKey == loadKey else { return }
         let currentSourceURL = sourceURL
         let currentItemID = itemID
         let currentAppearance = appearance
         let openEmbed = onOpenInlineEmbed ?? { _ in }
         let toggleChrome = onContentTap ?? {}
 
-        if let nativeArchiveURL,
-           let archiveData = try? Data(contentsOf: nativeArchiveURL, options: .mappedIfSafe) {
-            let newPage = ReaderWebPageFactory.makePage(
+        // A captured article is shown from its archive and needs none of the
+        // HTML below, so it is loaded before that HTML is built.
+        let archiveData = nativeArchiveURL.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        // The inputs are read here, on the main actor; the HTML is built
+        // off it.
+        let currentHTML = archiveData == nil ? await htmlSourceProvider().build() : ""
+        guard Task.isCancelled == false, session.loadKey == loadKey else { return }
+
+        // Made here so each branch below only has to load it.
+        func makePage() -> WebPage {
+            ReaderWebPageFactory.makePage(
                 openExternalURL: { [openURL] url in openURL(url) },
                 openInlineEmbed: { openEmbed($0) },
                 toggleChrome: { toggleChrome() },
                 reportProgress: { [session] report in session.reportProgress(report) }
             )
+        }
+
+        if let archiveData {
             let baseURL = currentSourceURL.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
-            _ = newPage.load(
-                archiveData,
-                mimeType: "application/x-webarchive",
-                characterEncoding: .utf8,
-                baseURL: baseURL
-            )
+            // The reader's own capture is plain HTML and images, which load
+            // far sooner unpacked than through WebKit's archive loader. An
+            // original page can have frames and scripts, and stays with it.
+            let unpacked = isWebViewFormat ? nil : await ReaderCaptureArchive.unpack(archiveData)
             guard Task.isCancelled == false, session.loadKey == loadKey else { return }
-            session.page = newPage
+            let newPage = makePage()
+            if let unpacked, let handler = ReaderPagePool.shared.captureHandler(for: newPage) {
+                handler.serve(unpacked.resources)
+                await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: baseURL), for: loadKey)
+            } else {
+                await show(
+                    newPage,
+                    loading: newPage.load(
+                        archiveData,
+                        mimeType: "application/x-webarchive",
+                        characterEncoding: .utf8,
+                        baseURL: baseURL
+                    ),
+                    for: loadKey
+                )
+            }
         } else if isArchive {
             let (loadURL, server) = await Self.prepareArchive(
                 html: currentHTML,
@@ -329,15 +356,9 @@ public struct ReaderWebView: View {
                 return
             }
 
-            let newPage = ReaderWebPageFactory.makePage(
-                openExternalURL: { [openURL] url in openURL(url) },
-                openInlineEmbed: { openEmbed($0) },
-                toggleChrome: { toggleChrome() },
-                reportProgress: { [session] report in session.reportProgress(report) }
-            )
+            let newPage = makePage()
             session.archiveServer = server
-            _ = newPage.load(URLRequest(url: loadURL))
-            session.page = newPage
+            await show(newPage, loading: newPage.load(URLRequest(url: loadURL)), for: loadKey)
         } else {
             // Structured / HTML-fallback path.
             //
@@ -361,15 +382,9 @@ public struct ReaderWebView: View {
                     server.stop()
                     return
                 }
-                let newPage = ReaderWebPageFactory.makePage(
-                    openExternalURL: { [openURL] url in openURL(url) },
-                    openInlineEmbed: { openEmbed($0) },
-                    toggleChrome: { toggleChrome() },
-                    reportProgress: { [session] report in session.reportProgress(report) }
-                )
+                let newPage = makePage()
                 session.archiveServer = server
-                _ = newPage.load(URLRequest(url: loadURL))
-                session.page = newPage
+                await show(newPage, loading: newPage.load(URLRequest(url: loadURL)), for: loadKey)
             } else {
                 guard Task.isCancelled == false, session.loadKey == loadKey else { return }
                 // Fallback: if the scratch dir write or server start fails,
@@ -377,16 +392,35 @@ public struct ReaderWebView: View {
                 // still shows content (the only thing we lose is YouTube
                 // embed playback on that particular open).
                 let base = currentSourceURL.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
-                let newPage = ReaderWebPageFactory.makePage(
-                    openExternalURL: { [openURL] url in openURL(url) },
-                    openInlineEmbed: { openEmbed($0) },
-                    toggleChrome: { toggleChrome() },
-                    reportProgress: { [session] report in session.reportProgress(report) }
-                )
-                _ = newPage.load(html: currentHTML, baseURL: base)
-                session.page = newPage
+                let newPage = makePage()
+                await show(newPage, loading: newPage.load(html: currentHTML, baseURL: base), for: loadKey)
             }
         }
+    }
+
+    /// Puts `page` on screen and finishes setting it up once `navigation`,
+    /// the load that was just started on it, is done.
+    ///
+    /// The navigation's own events are followed instead of the page's
+    /// `isLoading`: a page handed out by `ReaderPagePool` has loaded before,
+    /// so `isLoading` can read false before this load has even begun, and
+    /// the reader was revealed on a page that was still blank.
+    @MainActor
+    private func show<Navigation: AsyncSequence>(
+        _ page: WebPage,
+        loading navigation: Navigation,
+        for loadKey: ReaderWebViewSession.LoadKey
+    ) async where Navigation.Element == WebPage.NavigationEvent {
+        session.page = page
+        do {
+            for try await event in navigation where event == .finished {
+                break
+            }
+        } catch {
+            // A failed load still shows whatever arrived.
+        }
+        guard !Task.isCancelled, session.loadKey == loadKey, session.page === page else { return }
+        await finishLoading()
     }
 
     /// Writes the structured reader HTML into a per-item scratch directory and
@@ -512,8 +546,16 @@ public struct ReaderWebView: View {
 
     @MainActor
     private func updateCSS(_ appearance: ReaderAppearanceSettings) {
-        guard let page = session.page else { return }
+        guard let page = session.page, let css = readerCSS(appearance) else { return }
+        Task {
+            await ReaderWebPageFactory.updateCSS(css, on: page)
+        }
+    }
 
+    /// The reader stylesheet for the page on screen, or nil when the page
+    /// is shown as its site made it.
+    @MainActor
+    private func readerCSS(_ appearance: ReaderAppearanceSettings) -> String? {
         // Interactive mode: leave the original page untouched. Appearance
         // settings apply only to Reader View.
         if isWebViewFormat {
@@ -524,18 +566,15 @@ public struct ReaderWebView: View {
                 session.hasArchive = AssetArchiver.archiveExists(for: itemID)
             }
             if usesNativeCapture || session.hasArchive {
-                return
+                return nil
             }
         }
 
-        let css = appearance.readerCSS(
+        return appearance.readerCSS(
             pageWidth: CGFloat(viewportWidth ?? 0),
             fontScale: fontScale,
             insets: insets
         )
-        Task {
-            await ReaderWebPageFactory.updateCSS(css, on: page)
-        }
     }
 
     // MARK: - Highlight

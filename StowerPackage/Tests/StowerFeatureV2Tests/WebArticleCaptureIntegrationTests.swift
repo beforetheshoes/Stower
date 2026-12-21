@@ -1,5 +1,7 @@
+import ConcurrencyExtras
 import Foundation
 import Network
+import StowerData
 @testable import StowerFeature
 import Testing
 import WebKit
@@ -54,6 +56,7 @@ struct WebArticleCaptureIntegrationTests {
                 document.getElementById('mount').innerHTML = `
                   <article><h1>Rendered fixture title</h1>
                   <p>The JavaScript-rendered article body survives after the fixture server is stopped.</p>
+                  ${Array.from({ length: 8 }, (_, i) => `<p>Paragraph ${i + 1} of the rendered article, with enough words in it to count as real prose and not a label.</p>`).join('')}
                   <img src="fixture.png" alt="fixture image">
                   <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"></circle></svg>
                   </article>`;
@@ -67,7 +70,18 @@ struct WebArticleCaptureIntegrationTests {
         let server = LocalArchiveServer(archiveDir: fixture, articlePath: "/", originURL: nil)
         let port = try await server.start()
         let sourceURL = URL(string: "http://localhost:\(port)/")!
-        let captured = try await WebArticleCaptureClient.live.capture(sourceURL)
+        // The text is handed over while the capture is still running.
+        let earlyText = LockIsolated<[IngestionResult]>([])
+        let captured = try await WebCaptureProgress.$onText.withValue({ text in
+            earlyText.withValue { $0.append(text) }
+        }, operation: {
+            try await WebArticleCaptureClient.live.capture(sourceURL)
+        })
+        #expect(earlyText.value.count == 1)
+        #expect(earlyText.value.first?.title == "Rendered fixture title")
+        #expect(earlyText.value.first?.plainText.contains("JavaScript-rendered article body") == true)
+        #expect(earlyText.value.first?.renderFormat == .structuredV1)
+        #expect(earlyText.value.first?.sourceURL == sourceURL.absoluteString)
         #expect(captured.ingestion.title == "Rendered fixture title")
         #expect(captured.ingestion.plainText.contains("JavaScript-rendered article body"))
         #expect(captured.ingestion.sourceHTML.contains("fixture image"))

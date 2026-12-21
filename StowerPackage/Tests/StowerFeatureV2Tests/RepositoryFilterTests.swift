@@ -1,10 +1,11 @@
+import DependenciesTestSupport
 import Foundation
 import GRDB
 @testable import StowerData
 @testable import StowerFeature
 import Testing
 
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct RepositoryFilterTests {
     private func makeRepository() throws -> StowerRepository {
         let database = try StowerDatabase.makeDatabase()

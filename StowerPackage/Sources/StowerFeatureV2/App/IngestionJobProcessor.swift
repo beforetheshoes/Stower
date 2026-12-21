@@ -16,6 +16,8 @@ func processIngestionJobs(
     ingestionCoordinator: IngestionCoordinator,
     now: @escaping @Sendable () -> Date
 ) async throws {
+    @Dependency(\.continuousClock)
+    var clock
     // Jobs an earlier drain had to abandon go straight back in the queue.
     let interrupted = await ingestionCoordinator.takeInterrupted()
     if !interrupted.isEmpty {
@@ -29,35 +31,95 @@ func processIngestionJobs(
         }
     }
 
-    while let job = try await repository.claimNextIngestionJob(now()) {
-        do {
-            try await processIngestionJob(
-                job,
-                repository: repository,
-                ingestionClient: ingestionClient,
-                pdfIngestionClient: pdfIngestionClient,
-                textIngestionClient: textIngestionClient
-            )
-            try await repository.completeIngestionJob(job.id, now())
-        } catch where isIngestionInterruption(error) {
-            // The app is being backgrounded (the database has stopped taking
-            // locks) or the drain was cancelled. Nothing is wrong with this
-            // import — recording it as a failure would blame the user's
-            // article for the app being suspended. The database may refuse a
-            // write right now, so the job is remembered and released at the
-            // start of the next drain.
-            await ingestionCoordinator.noteInterrupted(job.id)
-            if error.isDatabaseSuspension, !Task.isCancelled {
-                return
+    // Saves the network let down. They stay claimed, out of the way of
+    // everything else in the queue, until there is nothing else to do.
+    var unreachable = [(id: UUID, message: String)]()
+    do {
+        while true {
+            guard let job = try await repository.claimNextIngestionJob(now()) else {
+                guard !unreachable.isEmpty else { return }
+                // The next attempt is worth more a little later than in the
+                // same second, where it would only fail the same way.
+                try await clock.sleep(for: IngestionRetry.connectivityPause)
+                for save in unreachable {
+                    try? await repository.failIngestionJob(save.id, save.message, now())
+                }
+                unreachable.removeAll()
+                continue
             }
-            throw CancellationError()
-        } catch {
-            // `try?`, not `try`: if recording the failure itself fails, the
-            // remaining queued imports must still be drained. Rethrowing here
-            // stranded every job that the failing one was ahead of.
-            try? await repository.failIngestionJob(job.id, error.localizedDescription, now())
+            do {
+                try await processIngestionJob(
+                    job,
+                    repository: repository,
+                    ingestionClient: ingestionClient,
+                    pdfIngestionClient: pdfIngestionClient,
+                    textIngestionClient: textIngestionClient
+                )
+                try await repository.completeIngestionJob(job.id, now())
+            } catch where isIngestionInterruption(error) {
+                // The app is being backgrounded (the database has stopped
+                // taking locks) or the drain was cancelled. Nothing is wrong
+                // with this import — recording it as a failure would blame
+                // the user's article for the app being suspended. The
+                // database may refuse a write right now, so the job is
+                // remembered and released at the start of the next drain.
+                await ingestionCoordinator.noteInterrupted(job.id)
+                throw error
+            } catch is SaveCancelledError {
+                // Its article was deleted, which closed the job.
+            } catch {
+                if isConnectivityFailure(error), job.attemptCount < IngestionJob.maximumAttempts {
+                    unreachable.append((job.id, error.localizedDescription))
+                    continue
+                }
+                // `try?`, not `try`: if recording the failure itself fails,
+                // the remaining queued imports must still be drained.
+                // Rethrowing here stranded every job that the failing one
+                // was ahead of.
+                try? await repository.failIngestionJob(job.id, error.localizedDescription, now())
+            }
         }
+    } catch {
+        // Saves still waiting for their next attempt were cut short too.
+        for save in unreachable {
+            await ingestionCoordinator.noteInterrupted(save.id)
+        }
+        if error.isDatabaseSuspension, !Task.isCancelled {
+            return
+        }
+        throw isIngestionInterruption(error) ? CancellationError() : error
     }
+}
+
+enum IngestionRetry {
+    /// How long the queue waits, once it has nothing else to do, before it
+    /// tries again the saves that failed for want of a connection.
+    static let connectivityPause: Duration = .seconds(5)
+}
+
+/// An error that can say whether the network, rather than the content being
+/// saved, was the problem.
+protocol ConnectivityFailureReporting {
+    var isConnectivityFailure: Bool { get }
+}
+
+/// Whether a save failed because the device could not reach the network or
+/// find the host, which is worth waiting out.
+func isConnectivityFailure(_ error: any Error) -> Bool {
+    if let reporting = error as? any ConnectivityFailureReporting {
+        return reporting.isConnectivityFailure
+    }
+    let underlying = error as NSError
+    guard underlying.domain == NSURLErrorDomain else { return false }
+    return [
+        NSURLErrorCannotFindHost,
+        NSURLErrorDNSLookupFailed,
+        NSURLErrorNotConnectedToInternet,
+        NSURLErrorNetworkConnectionLost,
+        NSURLErrorCannotConnectToHost,
+        NSURLErrorInternationalRoamingOff,
+        NSURLErrorDataNotAllowed,
+    ].contains(underlying.code)
 }
 
 /// Whether an import stopped because the app is going away rather than
@@ -83,7 +145,9 @@ private func processIngestionJob(
             guard let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 throw IngestionProcessingError.invalidHydrationURL(trimmed)
             }
-            _ = try await articleSaveClient.save(url)
+            _ = try await QueuedSave.$jobID.withValue(job.id) {
+                try await articleSaveClient.save(url)
+            }
         case .pdf:
             // Payload is the absolute path of a PDF file that the share
             // extension or in-app picker copied into the shared App Group

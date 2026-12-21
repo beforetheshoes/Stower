@@ -17,6 +17,55 @@ public enum ShareIngestionClient {
         try await enqueueURL(url, repository: bootstrappedRepository())
     }
 
+    /// Largest page fetched at share time. An extension has little memory.
+    static let maximumStagedPageBytes = 4_000_000
+
+    /// Fetches the page at `url` for the app to read when it next opens
+    /// (see `StagedPageStore`), without holding up the share sheet.
+    ///
+    /// The link is already queued when this is called; nothing here can make
+    /// the share fail. The system is asked to keep the extension running
+    /// after its sheet is dismissed for as long as it allows, and the fetch
+    /// is cancelled when that time is up.
+    public static func stagePageSoon(for url: URL) {
+        let fetch = Task.detached(priority: .utility) {
+            await stagePage(for: url, session: .shared)
+        }
+        #if os(iOS)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Fetch the shared page") { expired in
+            guard !expired else {
+                fetch.cancel()
+                return
+            }
+            let finished = DispatchSemaphore(value: 0)
+            Task.detached {
+                await fetch.value
+                finished.signal()
+            }
+            finished.wait()
+        }
+        #endif
+    }
+
+    /// Returns whether a page was staged.
+    @discardableResult
+    static func stagePage(
+        for url: URL,
+        session: URLSession,
+        container: URL? = StagedPageStore.liveContainer
+    ) async -> Bool {
+        @Dependency(\.date.now)
+        var now
+        guard let container, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        guard let page = try? await ArticlePageRequest.page(
+            at: url,
+            session: session,
+            timeout: 10,
+            maximumBytes: maximumStagedPageBytes
+        ) else { return false }
+        return (try? StagedPageStore.store(page, for: url, in: container, now: now)) != nil
+    }
+
     public static func enqueueText(
         _ text: String,
         titleHint: String? = nil,

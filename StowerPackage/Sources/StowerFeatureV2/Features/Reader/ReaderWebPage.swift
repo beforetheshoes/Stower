@@ -80,11 +80,113 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
     }
 }
 
+// MARK: - Page pool
+
+/// Keeps one reader page started ahead of the next article being opened.
+///
+/// A new `WebPage` has to launch its web content process and bring up text
+/// layout before it can show anything, and that, not the article, is most of
+/// the wait between tapping an article and seeing it. A page made ahead of
+/// time has already paid for both, so opening an article only has to load it.
+@MainActor
+final class ReaderPagePool {
+    static let shared = ReaderPagePool()
+
+    /// How long after a page is handed out the next one is started, so the
+    /// two do not compete while the article is loading.
+    static let refillDelay: Duration = .milliseconds(1500)
+
+    private var spare: (page: WebPage, decider: ForwardingDecider.Target)?
+    private var refill: Task<Void, Never>?
+    /// The handler each live page asks for its capture's saved resources.
+    private let captureHandlers = NSMapTable<WebPage, ReaderCaptureSchemeHandler>.weakToStrongObjects()
+
+    /// Starts the spare page if there is none. Cheap to call repeatedly.
+    func warm() {
+        guard spare == nil else { return }
+        let target = ForwardingDecider.Target()
+        let page = makePage(ForwardingDecider(target: target))
+        // Real text in the reader's own font stack, so fonts and layout are
+        // initialised and not just the process.
+        _ = page.load(html: Self.warmUpHTML)
+        spare = (page, target)
+    }
+
+    /// Where to supply the saved resources of the capture `page` will show.
+    func captureHandler(for page: WebPage) -> ReaderCaptureSchemeHandler? {
+        captureHandlers.object(forKey: page)
+    }
+
+    private func makePage(_ decider: some WebPage.NavigationDeciding) -> WebPage {
+        var configuration = WebPage.Configuration()
+        let handler = ReaderCaptureSchemeHandler()
+        if let scheme = URLScheme(ReaderCaptureArchive.scheme) {
+            configuration.urlSchemeHandlers[scheme] = handler
+        }
+        let page = WebPage(configuration: configuration, navigationDecider: decider)
+        captureHandlers.setObject(handler, forKey: page)
+        return page
+    }
+
+    /// A page whose navigation is decided by `decider`: the spare when there
+    /// is one, otherwise a new page. Either way the next spare is started
+    /// shortly after.
+    func take(_ decider: ReaderNavigationDecider) -> WebPage {
+        refill?.cancel()
+        refill = Task { [weak self] in
+            try? await Task.sleep(for: Self.refillDelay)
+            guard !Task.isCancelled else { return }
+            self?.warm()
+        }
+        if let spare {
+            self.spare = nil
+            spare.decider.decider = decider
+            return spare.page
+        }
+        return makePage(decider)
+    }
+
+    /// Lets go of the spare, and with it its process. Called when the app
+    /// leaves the foreground, where an idle process is only memory.
+    func drain() {
+        refill?.cancel()
+        refill = nil
+        spare = nil
+    }
+
+    private static let warmUpHTML = """
+        <!doctype html><html><head><meta charset="utf-8">
+        <style>body { font: 19px -apple-system, "New York", Georgia, serif; }</style></head>
+        <body><h1>Stower</h1><p>Reader <em>text</em> <strong>layout</strong> <code>code</code></p></body></html>
+        """
+}
+
+/// Decides navigation for a page made before the reader that uses it: the
+/// real decider is supplied when the page is handed out.
+private struct ForwardingDecider: WebPage.NavigationDeciding {
+    @MainActor
+    final class Target {
+        var decider: ReaderNavigationDecider?
+    }
+
+    let target: Target
+
+    @MainActor
+    mutating func decidePolicy(
+        for action: WebPage.NavigationAction,
+        preferences: inout WebPage.NavigationPreferences
+    ) async -> WKNavigationActionPolicy {
+        guard var decider = target.decider else { return .allow }
+        return await decider.decidePolicy(for: action, preferences: &preferences)
+    }
+}
+
 // MARK: - WebPage Factory
 
 /// Creates configured `WebPage` instances for the reader.
 enum ReaderWebPageFactory {
-    /// Creates a new `WebPage` with link interception.
+    /// Returns a `WebPage` with link interception, already started when one
+    /// was made ahead of time (see `ReaderPagePool`).
     /// CSS is injected directly into the HTML before loading — no WKUserScript needed.
     @MainActor
     static func makePage(
@@ -93,13 +195,14 @@ enum ReaderWebPageFactory {
         toggleChrome: @MainActor @escaping () -> Void = {},
         reportProgress: @MainActor @escaping (ReaderProgressReport) -> Void = { _ in }
     ) -> WebPage {
-        let decider = ReaderNavigationDecider(
-            openExternalURL: openExternalURL,
-            openInlineEmbed: openInlineEmbed,
-            toggleChrome: toggleChrome,
-            reportProgress: reportProgress
+        ReaderPagePool.shared.take(
+            ReaderNavigationDecider(
+                openExternalURL: openExternalURL,
+                openInlineEmbed: openInlineEmbed,
+                toggleChrome: toggleChrome,
+                reportProgress: reportProgress
+            )
         )
-        return WebPage(navigationDecider: decider)
     }
 
     /// Reports the topmost visible block to Swift as the user scrolls, and
@@ -140,7 +243,9 @@ enum ReaderWebPageFactory {
 
             function report() {
                 reportTimer = null;
-                var idx = currentTop();
+                // While a restored position is held, the block on screen is
+                // the one restored, whatever a reflow in progress shows.
+                var idx = heldIndex > 0 ? heldIndex : currentTop();
                 if (idx < 0) { return; }
                 anchorIndex = idx;
                 var fraction = currentFraction();
@@ -156,7 +261,10 @@ enum ReaderWebPageFactory {
                 if (reportTimer === null) { reportTimer = setTimeout(report, 150); }
             }
 
-            window.addEventListener('scroll', schedule, { passive: true });
+            window.addEventListener('scroll', function() {
+                followScroll();
+                schedule();
+            }, { passive: true });
 
             // Only a width change reflows text; height changes (toolbars,
             // keyboards) keep the layout and must not move the reader.
@@ -166,18 +274,91 @@ enum ReaderWebPageFactory {
                 if (resizeTimer !== null) { clearTimeout(resizeTimer); }
                 resizeTimer = setTimeout(function() {
                     resizeTimer = null;
-                    if (anchorIndex > 0 && typeof window.stowerScrollToBlock === 'function') {
+                    if (heldIndex > 0) {
+                        placeHeld();
+                    } else if (anchorIndex > 0 && typeof window.stowerScrollToBlock === 'function') {
                         window.stowerScrollToBlock(anchorIndex);
                     }
                 }, 60);
             });
 
+            // A restored position is held until the reader moves the page
+            // themselves: pictures, fonts and styles that arrive after the
+            // restore change the height of what is above it, and without
+            // this the reader is left looking at an earlier passage.
+            var heldIndex = -1;
+            var holdObserver = null;
+            var holdEvents = ['touchstart', 'wheel', 'mousedown', 'keydown'];
+            // Where the held position was last put, and in what layout.
+            var placedY = 0;
+            var placedLayout = '';
+
+            function layout() {
+                return document.documentElement.scrollHeight + '/' + window.innerWidth + '/' + window.innerHeight;
+            }
+
+            function notePlaced() {
+                placedY = window.scrollY;
+                placedLayout = layout();
+            }
+
+            function placeHeld() {
+                if (heldIndex > 0 && typeof window.stowerScrollToBlock === 'function') {
+                    window.stowerScrollToBlock(heldIndex);
+                    notePlaced();
+                }
+            }
+
+            // Not every move of the reader's is an event on the page: Find
+            // and a tap on the status bar only show as a scroll. One that
+            // the layout does not account for is theirs, and ends the hold.
+            function followScroll() {
+                if (heldIndex <= 0) { return; }
+                if (layout() !== placedLayout) {
+                    placeHeld();
+                } else if (Math.abs(window.scrollY - placedY) > 4) {
+                    releaseHold();
+                }
+            }
+
+            function releaseHold() {
+                heldIndex = -1;
+                if (holdObserver) { holdObserver.disconnect(); holdObserver = null; }
+                holdEvents.forEach(function(name) {
+                    window.removeEventListener(name, releaseHold, true);
+                });
+            }
+
+            function hold(index) {
+                releaseHold();
+                if (index <= 0 || typeof ResizeObserver !== 'function') { return; }
+                heldIndex = index;
+                notePlaced();
+                holdObserver = new ResizeObserver(placeHeld);
+                holdObserver.observe(document.documentElement);
+                if (document.body) { holdObserver.observe(document.body); }
+                holdEvents.forEach(function(name) {
+                    window.addEventListener(name, releaseHold, { capture: true, passive: true });
+                });
+            }
+
             window.stowerSetAnchorBlock = function(index) {
                 if (typeof index === 'number' && index >= 0) {
                     anchorIndex = index;
                     lastReported = index;
+                    hold(index);
                 }
             };
+
+            // A jump the app makes for the reader (the contents list, the
+            // passage being read aloud) is a move of theirs too.
+            window.stowerReleaseAnchor = releaseHold;
+
+            // A page that restored its own position before this script ran.
+            var ownRestore = window['__stowerRestoreBlock'];
+            if (typeof ownRestore === 'number' && ownRestore > 0) {
+                window.stowerSetAnchorBlock(ownRestore);
+            }
 
             report();
         })();
@@ -213,6 +394,7 @@ enum ReaderWebPageFactory {
                 if (currentHighlight) currentHighlight.classList.remove('stower-highlight');
                 currentHighlight = null;
                 if (index == null || index < 0) return;
+                if (typeof window.stowerReleaseAnchor === 'function') window.stowerReleaseAnchor();
                 const el = document.querySelector('[data-block-index="' + index + '"]');
                 if (!el) return;
                 el.classList.add('stower-highlight'); currentHighlight = el;
@@ -280,6 +462,9 @@ enum ReaderWebPageFactory {
     @MainActor
     static func jumpToBlock(_ index: Int, on page: WebPage) async {
         let script = """
+        if (typeof window.stowerReleaseAnchor === 'function') {
+            window.stowerReleaseAnchor();
+        }
         if (typeof window.stowerScrollToBlock === 'function') {
             window.stowerScrollToBlock(\(max(index, 0)));
         }

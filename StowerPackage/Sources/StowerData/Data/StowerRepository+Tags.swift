@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -95,15 +96,20 @@ extension StowerRepository {
     ) -> @Sendable (String, String?) async throws -> Tag {
         { (rawName: String, colorHex: String?) async throws -> Tag in
             let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
+            @Dependency(\.uuid)
+            var uuid
             let tag: Tag = try await database.write { db -> Tag in
                 // Check for case-insensitive existing name.
                 let existing: [TagSyncTable] = try TagSyncTable.all.fetchAll(db)
                 if let hit = existing.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
                     return toDomain(tag: hit)
                 }
-                let now = Date.now
+                let id = uuid()
                 let draft = TagSyncTable.Draft(
-                    id: UUID(),
+                    id: id,
                     name: trimmed,
                     colorHex: colorHex,
                     createdAt: now,
@@ -112,7 +118,7 @@ extension StowerRepository {
                 try TagSyncTable.insert { draft }.execute(db)
                 return Tag(
                     name: trimmed,
-                    id: draft.id ?? UUID(),
+                    id: id,
                     colorHex: colorHex,
                     createdAt: now,
                     updatedAt: now
@@ -129,7 +135,9 @@ extension StowerRepository {
     ) -> @Sendable (UUID, String) async throws -> Void {
         { (id: UUID, newName: String) async throws in
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 try TagSyncTable
                     .find(id)
@@ -161,6 +169,11 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID, UUID) async throws -> Void {
         { (itemID: UUID, tagID: UUID) async throws in
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
+            @Dependency(\.uuid)
+            var uuid
             try await database.write { db in
                 // Dedupe: the unique index would reject a duplicate, but we
                 // pre-check so the caller sees a clean no-op on double-add.
@@ -169,10 +182,10 @@ extension StowerRepository {
                     .fetchAll(db)
                 guard existing.isEmpty else { return }
                 let draft = ItemTagSyncTable.Draft(
-                    id: UUID(),
+                    id: uuid(),
                     itemID: itemID,
                     tagID: tagID,
-                    createdAt: Date.now
+                    createdAt: now
                 )
                 try ItemTagSyncTable.insert { draft }.execute(db)
             }

@@ -1,11 +1,12 @@
 import Dependencies
+import DependenciesTestSupport
 import Foundation
 import SQLiteData
 @testable import StowerData
 import Testing
 
 /// Repository endpoints that had no direct coverage.
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct RepositoryEndpointTests {
     private let now = Date(timeIntervalSince1970: 30_000)
 

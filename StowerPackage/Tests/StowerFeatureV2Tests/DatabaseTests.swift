@@ -1,10 +1,11 @@
 import Dependencies
+import DependenciesTestSupport
 import Foundation
 @testable import StowerData
 @testable import StowerFeature
 import Testing
 
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct DatabaseTests {
     @Test
     func articleCaptureManifestChunksAndPartialStateRoundTrip() async throws {

@@ -40,6 +40,12 @@ extension AppFeature {
                 await send(.ingestion(.failedImportsLoaded(
                     FailedImport.list(from: try await repository.fetchFailedIngestionJobs())
                 )))
+                // Pages the share extension fetched for links that were
+                // never read from: deleted from the queue, or saved first
+                // some other way.
+                if let container = StagedPageStore.liveContainer {
+                    StagedPageStore.removeExpired(in: container, now: date.now)
+                }
                 // Best effort: the coordinator reports sync
                 // problems through the status stream, and a
                 // failed push is not a failed launch.

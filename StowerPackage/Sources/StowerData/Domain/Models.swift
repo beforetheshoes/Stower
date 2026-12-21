@@ -396,6 +396,9 @@ public struct ReaderAppearanceSettings: Equatable, Sendable {
 }
 
 public struct IngestionJob: Equatable, Identifiable, Sendable {
+    /// How many times a job is tried before it is reported as failed.
+    public static let maximumAttempts = 3
+
     public enum Status: String, Codable, Sendable {
         case queued = "queued"
         case processing = "processing"
@@ -418,6 +421,10 @@ public struct IngestionJob: Equatable, Identifiable, Sendable {
         case downloadAsset = "downloadAsset"
         case migrateWebsiteAsset = "migrateWebsiteAsset"
         case migrateCaptureAsset = "migrateCaptureAsset"
+
+        /// Kinds queued by the user saving something, as opposed to the
+        /// queue's own upkeep (uploads, downloads, hydration, migration).
+        public static let userSaves: [Kind] = [.url, .text, .markdown, .pdf, .epub, .website]
     }
 
     public let id: UUID

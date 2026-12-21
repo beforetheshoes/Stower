@@ -75,7 +75,7 @@ func removeLeadingTitleRepeat(
 /// whether a heading and the article title are "the same". Titles routinely
 /// differ between `<title>`/og:title and the on-page `<h1>` by a trailing
 /// site name, smart quotes, or an em dash.
-private func comparableHeadingText(_ value: String) -> String {
+func comparableHeadingText(_ value: String) -> String {
     cleanText(value)
         .lowercased()
         .replacingOccurrences(of: "[\\p{Pd}]", with: "-", options: .regularExpression)

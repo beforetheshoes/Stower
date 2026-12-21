@@ -1,7 +1,8 @@
 import XCTest
 
 /// Verifies that adding a link returns control immediately: the sheet closes
-/// on Add, the save is listed in Inbox at once, and the article replaces it.
+/// on Add, the save is listed in Inbox at once, and the article can be opened
+/// and read without waiting for its offline copy.
 final class SaveFlowUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = true
@@ -37,16 +38,33 @@ final class SaveFlowUITests: XCTestCase {
         XCTAssertTrue(sheetGone, "Add URL sheet stayed open after Add")
         try save(app.screenshot(), name: "save_queued")
 
-        // The save is listed at once, before anything has been fetched.
+        // The save is listed at once: as a placeholder until the article's
+        // text arrives, which can be quick enough that the article itself is
+        // what is found here.
+        let queuedAt = Date()
         let pending = app.descendants(matching: .any)["pendingSaveRow"].firstMatch
-        XCTAssertTrue(pending.waitForExistence(timeout: 3), "Save was not listed while it was being fetched")
+        let article = app.cells.containing(
+            NSPredicate(format: "label CONTAINS[c] %@", "15 Times to use AI")
+        ).firstMatch
+        let listed = pending.waitForExistence(timeout: 3) || article.exists
+        XCTAssertTrue(listed, "Save was not listed while it was being fetched")
         try save(app.screenshot(), name: "save_pending_row")
 
-        // Then the article replaces it.
-        XCTAssertTrue(pending.waitForNonExistence(timeout: 120), "Save never finished")
-        let row = app.cells.firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "Saved row never arrived")
+        // The article is there to open as soon as its text is, long before
+        // the page has been captured for offline use.
+        // A copy from an earlier run is already in the list, and moves to the
+        // top when this save lands; until then a tap would chase that row.
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 20), "The save was still waiting for its text")
+        XCTAssertTrue(article.waitForExistence(timeout: 20), "The article could not be opened soon after saving")
+        let secondsToReadable = Date().timeIntervalSince(queuedAt)
+        print("Article listed \(String(format: "%.1f", secondsToReadable))s after it was queued")
         try save(app.screenshot(), name: "save_row_arrived")
+
+        article.tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "The saved article did not open")
+        let body = app.webViews.firstMatch.staticTexts.firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 20), "The saved article opened with nothing to read")
+        try save(app.screenshot(), name: "save_article_readable")
     }
 
     private func save(_ screenshot: XCUIScreenshot, name: String) throws {

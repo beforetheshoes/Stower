@@ -207,7 +207,7 @@ extension LibraryScreen {
                 } header: {
                     Text("URL")
                 } footer: {
-                    Text("Paste any article URL. Stower saves it in the background and adds it to your Inbox when it is ready.")
+                    Text("Paste any article URL. Its text is in your Inbox to read within moments, and the full page is saved for offline reading while you do.")
                 }
             }
             .navigationTitle("Add URL")

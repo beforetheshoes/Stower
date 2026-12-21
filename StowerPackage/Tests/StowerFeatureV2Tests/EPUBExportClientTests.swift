@@ -10,6 +10,7 @@ import ZIPFoundation
     .dependencies {
         try $0.bootstrapStowerDatabase(enableSync: false)
         $0.date.now = Date(timeIntervalSince1970: 1_700_000_000)
+        $0.uuid = .incrementing
     }
 )
 struct EPUBExportClientTests {
