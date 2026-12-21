@@ -158,7 +158,7 @@ struct AppFeatureTests {
         }
     }
 
-    @Test
+    @Test(.dependencies { $0.controlRepositoryWrites() })
     func saveURL_thenOpenItem_readerLoadsSuccessfully() async throws {
         // Use a REAL database to test the full flow
         let database = try StowerDatabase.makeDatabase()

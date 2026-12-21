@@ -1,3 +1,5 @@
+import Dependencies
+import DependenciesTestSupport
 import Foundation
 import SQLiteData
 @testable import StowerData
@@ -8,7 +10,7 @@ import Testing
 /// ID. These tables have no foreign keys, so a missed delete leaves large
 /// blobs (website zips especially) orphaned in the local database and in
 /// CloudKit forever.
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct StorageLeakFixTests {
     private func makeFixture() throws -> (database: any DatabaseWriter, repository: StowerRepository) {
         let database = try StowerDatabase.makeDatabase()
@@ -101,11 +103,15 @@ struct StorageLeakFixTests {
 
         try await repository.deleteItem(expired.id)
         try await repository.deleteItem(fresh.id)
-        // Back-date only the expired item past the 30-day retention window.
+        // Back-date only the expired item past the 30-day retention window,
+        // by the clock the repository reads.
+        @Dependency(\.date.now)
+        var now
+        let longAgo = now.addingTimeInterval(-31 * 24 * 3600)
         try await database.write { db in
             try SavedItemSyncTable
                 .find(expired.id)
-                .update { $0.deletedAt = #bind(Date.now.addingTimeInterval(-31 * 24 * 3600) as Date?) }
+                .update { $0.deletedAt = #bind(longAgo as Date?) }
                 .execute(db)
         }
 

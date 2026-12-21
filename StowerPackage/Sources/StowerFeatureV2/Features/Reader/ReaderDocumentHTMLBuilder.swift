@@ -166,7 +166,10 @@ public enum ReaderDocumentHTMLBuilder {
 
         if !suppressHero,
            let hero = item.heroImageURL, !hero.isEmpty, isSafeHTTPURL(hero) {
-            html += "  <img class=\"stower-hero\" src=\"\(attrEscape(hero))\" alt=\"\">\n"
+            // Lazy so a slow image does not hold back the page: the reader
+            // is revealed when the page has loaded, and the words are there
+            // long before a remote picture is.
+            html += "  <img class=\"stower-hero\" loading=\"lazy\" src=\"\(attrEscape(hero))\" alt=\"\">\n"
         }
 
         html += "  <hr class=\"stower-header-rule\">\n"
@@ -831,6 +834,7 @@ public enum ReaderDocumentHTMLBuilder {
           currentHighlight = null;
         }
         if (index == null || index < 0) return;
+        if (typeof window.stowerReleaseAnchor === 'function') { window.stowerReleaseAnchor(); }
         var el = document.getElementById('stower-block-' + index);
         if (!el) return;
         el.classList.add('stower-highlight');
@@ -876,6 +880,24 @@ public enum ReaderDocumentHTMLBuilder {
           }
         }
         document.documentElement.style.visibility = 'visible';
+      })();
+
+      // A lead image that turns out to be an icon, a spacer or a title set
+      // as a graphic is worse stretched across the page than no image, and
+      // one that cannot be fetched leaves a hole. Only its real size says
+      // which it is.
+      (function() {
+        var hero = document.querySelector('.stower-hero');
+        if (!hero) return;
+        function check() {
+          if (hero.naturalWidth < 200 || hero.naturalHeight < 100) hero.remove();
+        }
+        if (hero.complete) {
+          check();
+        } else {
+          hero.addEventListener('load', check);
+          hero.addEventListener('error', function() { hero.remove(); });
+        }
       })();
 
       // YouTube facade → iframe swap. Delegated click handler so the swap

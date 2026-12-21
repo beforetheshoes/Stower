@@ -1,11 +1,12 @@
 import Dependencies
+import DependenciesTestSupport
 import Foundation
 import SQLiteData
 @testable import StowerData
 @testable import StowerFeature
 import Testing
 
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct LibraryQueriesTests {
     @Test
     func progressUnitCountIsMaintainedByTriggers() async throws {

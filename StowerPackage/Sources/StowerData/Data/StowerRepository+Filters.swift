@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -23,7 +24,9 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID, Bool) async throws -> Void {
         { (id: UUID, isRead: Bool) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 try SavedItemSyncTable
                     .find(id)
@@ -42,7 +45,9 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID, Bool) async throws -> Void {
         { (id: UUID, isStarred: Bool) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 try SavedItemSyncTable
                     .find(id)
@@ -61,8 +66,11 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID) async throws -> Void {
         { (id: UUID) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
+                try closeUnfinishedSaves(db, itemID: id, now: now)
                 try SavedItemSyncTable
                     .find(id)
                     .update {
@@ -80,7 +88,9 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID) async throws -> Void {
         { (id: UUID) async throws in
-            let now = Date.now
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
                 try SavedItemSyncTable
                     .find(id)
@@ -99,20 +109,12 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID) async throws -> Void {
         { (id: UUID) async throws in
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
             try await database.write { db in
-                try ItemTagSyncTable.where { $0.itemID.eq(id) }.delete().execute(db)
-                try SavedArticleCaptureChunkSyncTable.where { $0.itemID.eq(id) }.delete().execute(db)
-                try SavedArticleCaptureSyncTable.where { $0.itemID.eq(id) }.delete().execute(db)
-                // Content sync tables key their `id` on the item's ID and have no
-                // foreign keys, so they must be deleted explicitly or their rows
-                // (including multi-hundred-MB website zips) outlive the item in
-                // both the local database and CloudKit.
-                try SavedWebsiteArchiveSyncTable.find(id).delete().execute(db)
-                try SavedPDFContentSyncTable.find(id).delete().execute(db)
-                try SavedTextContentSyncTable.find(id).delete().execute(db)
-                try SavedAssetManifestSyncTable.where { $0.itemID.eq(id) }.delete().execute(db)
-                try ItemStorageLocalTable.find(id).delete().execute(db)
-                try SavedItemSyncTable.find(id).delete().execute(db)
+                try closeUnfinishedSaves(db, itemID: id, now: now)
+                try deleteItemRows(db, ids: [id])
             }
             scheduleSync()
         }
@@ -125,7 +127,9 @@ extension StowerRepository {
         scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable () async throws -> [UUID] {
         {
-            let cutoff = Date.now.addingTimeInterval(-30 * 24 * 3600)
+            @Dependency(\.date.now)
+            var now
+            let cutoff = now.addingTimeInterval(-30 * 24 * 3600)
             let purged: [UUID] = try await database.write { db -> [UUID] in
                 // Do the filter in-memory — expressing `"deletedAt" < cutoff`
                 // in StructuredQueries is fussy because deletedAt is Date?.
@@ -136,17 +140,7 @@ extension StowerRepository {
                 let expired = trashed.filter { ($0.deletedAt ?? .distantFuture) < cutoff }
                 let ids = expired.map(\.id)
                 if !ids.isEmpty {
-                    try ItemTagSyncTable.where { $0.itemID.in(ids) }.delete().execute(db)
-                    try SavedArticleCaptureChunkSyncTable.where { $0.itemID.in(ids) }.delete().execute(db)
-                    try SavedArticleCaptureSyncTable.where { $0.itemID.in(ids) }.delete().execute(db)
-                    // See _permanentlyDelete: content sync tables have no foreign
-                    // keys and must be cleared explicitly to avoid orphaned blobs.
-                    try SavedWebsiteArchiveSyncTable.where { $0.id.in(ids) }.delete().execute(db)
-                    try SavedPDFContentSyncTable.where { $0.id.in(ids) }.delete().execute(db)
-                    try SavedTextContentSyncTable.where { $0.id.in(ids) }.delete().execute(db)
-                    try SavedAssetManifestSyncTable.where { $0.itemID.in(ids) }.delete().execute(db)
-                    try ItemStorageLocalTable.where { $0.itemID.in(ids) }.delete().execute(db)
-                    try SavedItemSyncTable.where { $0.id.in(ids) }.delete().execute(db)
+                    try deleteItemRows(db, ids: ids)
                 }
                 return ids
             }

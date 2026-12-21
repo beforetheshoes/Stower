@@ -33,6 +33,12 @@ public struct ReaderFeature {
         var ai = ReaderAIFeature.State()
         public var isLoading = false
         public var errorMessage: String?
+        /// Set while the article shown is only its text, saved ahead of the
+        /// capture that will replace it.
+        var isFollowingSave = false
+        /// A finished capture that is waiting for reading aloud to stop: the
+        /// passages being read belong to the document it replaces.
+        var isReloadWaitingForSpeech = false
         /// Non-idle while an offloaded item's content is being restored from
         /// iCloud (or reinstalled from local capture chunks).
         public var offloadRestore: OffloadRestoreState = .idle
@@ -163,6 +169,10 @@ public struct ReaderFeature {
         case load
         case loaded(SavedItem?, ReaderDocument?, String?)
         case failed(String)
+        /// The article's row changed while it is open: its capture finished
+        /// or failed.
+        case contentStatusChanged(ItemContentStatus)
+        case finishedCaptureLoaded(SavedItem, ReaderDocument?, String?)
         case restoreOffloadedContent
         case offloadRestoreFinished(String?)
 
@@ -229,6 +239,8 @@ public struct ReaderFeature {
         case readingProgressSave
         case progressUpdates
         case articleRefresh
+        case contentStatus
+        case finishedCapture
         case offloadRestore
     }
 
@@ -331,9 +343,51 @@ public struct ReaderFeature {
                 return .merge(
                     archiveIfNeeded(item: state.item, sourceHTML: sourceHTML),
                     progressUpdatesEffect(),
+                    contentStatusEffect(itemID: state.itemID),
                     .send(.ai(.appeared(itemID: state.itemID))),
                     .send(.loadDisplayPreference),
                     .send(.restoreOffloadedContent)
+                )
+
+            case .contentStatusChanged(let status):
+                if status.isProvisional { state.isFollowingSave = true }
+                // A Refresh made here brings its own result.
+                guard !state.isLoading, let item = state.item,
+                      state.isFollowingSave || item.processingState == .extracting
+                else { return .none }
+                if status.isProvisional {
+                    state.item?.processingState = status.processingState
+                    state.item?.processingError = status.processingError
+                    return .cancel(id: CancelID.finishedCapture)
+                }
+                guard status.processingState != item.processingState
+                    || status.processingError != item.processingError
+                    || status.captureVersion != item.captureVersion
+                else { return .none }
+                guard !state.speech.isSpeaking else {
+                    state.isReloadWaitingForSpeech = true
+                    return .none
+                }
+                return loadFinishedCapture(itemID: state.itemID)
+
+            case let .finishedCaptureLoaded(item, document, sourceHTML):
+                guard !state.isLoading else { return .none }
+                // What the reader has done here may not be written yet.
+                let position = state.pendingProgressBlockIndex ?? state.currentBlockIndex ?? 0
+                let moved = ReaderPositionMapping.index(of: position, in: state.document, movedTo: document)
+                let isRead = state.item?.isRead ?? item.isRead
+                state.item = item
+                state.item?.isRead = isRead
+                state.item?.lastReadBlockIndex = moved > 0 ? moved : nil
+                state.currentBlockIndex = moved
+                state.document = document
+                state.contents = ReaderContentsEntry.entries(for: document)
+                state.sourceHTML = sourceHTML
+                guard moved != position else { return .none }
+                state.pendingProgressBlockIndex = nil
+                return .merge(
+                    .cancel(id: CancelID.readingProgressSave),
+                    .send(.saveReadingProgress(moved))
                 )
 
             case .restoreOffloadedContent:
@@ -791,7 +845,9 @@ public struct ReaderFeature {
                 return .none
 
             case .speech:
-                return .none
+                guard state.isReloadWaitingForSpeech, !state.speech.isSpeaking else { return .none }
+                state.isReloadWaitingForSpeech = false
+                return loadFinishedCapture(itemID: state.itemID)
 
             case .ai:
                 return .none
@@ -859,6 +915,47 @@ public struct ReaderFeature {
             }
         }
         .cancellable(id: CancelID.progressUpdates, cancelInFlight: true)
+    }
+
+    /// Follows the open article's row, so that one opened while it was still
+    /// being saved turns into its finished capture in front of the reader.
+    private func contentStatusEffect(itemID: UUID) -> EffectOf<Self> {
+        let repository = self.repository
+        let clock = self.continuousClock
+        return .run { send in
+            while true {
+                do {
+                    for try await status in repository.contentStatusUpdates(itemID) {
+                        await send(.contentStatusChanged(status))
+                    }
+                    return
+                } catch where error.isDatabaseSuspension {
+                    // The app is in the background; take it up again after.
+                    try await clock.sleep(for: .seconds(1))
+                }
+            }
+        }
+        .cancellable(id: CancelID.contentStatus, cancelInFlight: true)
+    }
+
+    /// Loads what a save produced once it has been quiet for a moment:
+    /// the document and the offline copy are recorded one after the other,
+    /// and the page should only be replaced once.
+    private func loadFinishedCapture(itemID: UUID) -> EffectOf<Self> {
+        let repository = self.repository
+        let clock = self.continuousClock
+        return .run { send in
+            try await clock.sleep(for: .seconds(1))
+            guard let item = try await repository.loadItem(itemID) else { return }
+            async let document = repository.loadReaderDocument(itemID)
+            async let sourceHTML = repository.loadSourceHTML(itemID)
+            try await send(.finishedCaptureLoaded(item, document, sourceHTML))
+        } catch: { error, _ in
+            // The text on screen stays; it is replaced on the next opening.
+            guard !error.isDatabaseSuspension else { return }
+            reportIssue(error)
+        }
+        .cancellable(id: CancelID.finishedCapture, cancelInFlight: true)
     }
 }
 

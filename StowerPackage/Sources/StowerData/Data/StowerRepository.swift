@@ -13,6 +13,19 @@ public struct StowerRepository: Sendable {
     /// none of the item's content is read.
     public var isLiveItem: @Sendable (UUID) async throws -> Bool
     public var createItemFromIngestion: @Sendable (IngestionResult) async throws -> SavedItem
+    /// Saves an article's text ahead of its full capture so it can be read
+    /// straight away. Returns nil, and writes nothing, when the library
+    /// already has the article. See `ProvisionalContentStatus`.
+    public var createProvisionalItem: @Sendable (IngestionResult) async throws -> SavedItem?
+    /// Records how the capture of a provisional article is going: a nil
+    /// message means it is under way, anything else is why it failed. Does
+    /// nothing unless the article saved from this URL is still provisional.
+    public var markProvisionalCapture: @Sendable (
+        _ sourceURL: String,
+        _ failureMessage: String?
+    ) async throws -> Void
+    /// Where an item's local content stands, now and after every change.
+    public var contentStatusUpdates: @Sendable (UUID) -> AsyncThrowingStream<ItemContentStatus, any Error>
     public var updateItemFromIngestion: @Sendable (UUID, IngestionResult) async throws -> SavedItem?
     public var hydrateItemContent: @Sendable (UUID, IngestionResult) async throws -> Void
     public var updateLocalContentStatus: @Sendable (UUID, String, String?) async throws -> Void
@@ -81,6 +94,8 @@ public struct StowerRepository: Sendable {
     /// Deletes jobs processed before the given date; returns how many.
     public var pruneProcessedIngestionJobs: @Sendable (Date) async throws -> Int
     public var fetchFailedIngestionJobs: @Sendable () async throws -> [IngestionJob]
+    /// The saves that have not finished, newest first.
+    public var fetchPendingSaves: @Sendable () async throws -> [PendingSave]
     public var retryFailedIngestionJobs: @Sendable () async throws -> Void
     public var dismissFailedIngestionJobs: @Sendable (Date) async throws -> Void
 
@@ -149,6 +164,9 @@ extension StowerRepository {
             loadItem: { _ in nil },
             isLiveItem: { _ in false },
             createItemFromIngestion: { _ in throw RepositoryError.notBootstrapped },
+            createProvisionalItem: { _ in nil },
+            markProvisionalCapture: { _, _ in },
+            contentStatusUpdates: { _ in AsyncThrowingStream { $0.finish() } },
             updateItemFromIngestion: { _, _ in nil },
             hydrateItemContent: { _, _ in },
             updateLocalContentStatus: { _, _, _ in },
@@ -192,6 +210,7 @@ extension StowerRepository {
             releaseIngestionJobs: { _ in },
             pruneProcessedIngestionJobs: { _ in 0 },
             fetchFailedIngestionJobs: { [] },
+            fetchPendingSaves: { [] },
             retryFailedIngestionJobs: {},
             dismissFailedIngestionJobs: { _ in },
             enqueueHydrationJobsForMissingContent: { 0 },
@@ -255,7 +274,18 @@ extension StowerRepository {
         let cachedCreateFromIngestion: @Sendable (IngestionResult) async throws -> SavedItem = { result in
             let id = stableItemID(from: result.canonicalURL ?? result.sourceURL)
             documentCache.invalidate(id)
-            return try await baseCreateFromIngestion(result)
+            let item = try await baseCreateFromIngestion(result)
+            // A capture that finishes a provisional article keeps that
+            // article's ID, which need not be the one derived above.
+            documentCache.invalidate(item.id)
+            return item
+        }
+
+        let baseCreateProvisionalItem = _createProvisionalItem(database: database, scheduleSync: scheduleSync)
+        let cachedCreateProvisionalItem: @Sendable (IngestionResult) async throws -> SavedItem? = { result in
+            let item = try await baseCreateProvisionalItem(result)
+            if let item { documentCache.invalidate(item.id) }
+            return item
         }
 
         let baseHydrateItemContent = _hydrateItemContent(database: database)
@@ -290,6 +320,9 @@ extension StowerRepository {
             loadItem: _loadItem(database: database),
             isLiveItem: _isLiveItem(database: database),
             createItemFromIngestion: cachedCreateFromIngestion,
+            createProvisionalItem: cachedCreateProvisionalItem,
+            markProvisionalCapture: _markProvisionalCapture(database: database),
+            contentStatusUpdates: _contentStatusUpdates(database: database),
             updateItemFromIngestion: cachedUpdateFromIngestion,
             hydrateItemContent: cachedHydrateItemContent,
             updateLocalContentStatus: _updateLocalContentStatus(database: database),
@@ -336,6 +369,7 @@ extension StowerRepository {
             releaseIngestionJobs: _releaseIngestionJobs(database: database),
             pruneProcessedIngestionJobs: _pruneProcessedIngestionJobs(database: database),
             fetchFailedIngestionJobs: _fetchFailedIngestionJobs(database: database),
+            fetchPendingSaves: _fetchPendingSaves(database: database),
             retryFailedIngestionJobs: _retryFailedIngestionJobs(database: database),
             dismissFailedIngestionJobs: _dismissFailedIngestionJobs(database: database),
             enqueueHydrationJobsForMissingContent: _enqueueHydrationJobsForMissingContent(database: database),

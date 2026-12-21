@@ -268,6 +268,10 @@ final class ShareViewController: UIViewController {
             Task { @MainActor [weak self] in
                 self?.enqueueOnBackground {
                     try await ShareIngestionClient.enqueueURL(url)
+                    // The link is saved. Fetch its page too while the
+                    // extension is still running, so the article is there to
+                    // read the moment Stower is opened.
+                    ShareIngestionClient.stagePageSoon(for: url)
                 }
             }
         }
@@ -337,6 +341,7 @@ final class ShareViewController: UIViewController {
                     switch SharedTextClassifier.classify(text) {
                     case .singleURL(let url):
                         try await ShareIngestionClient.enqueueURL(url)
+                        ShareIngestionClient.stagePageSoon(for: url)
                     case .text(let payload):
                         try await ShareIngestionClient.enqueueText(
                             payload.content,

@@ -1,4 +1,5 @@
 import Dependencies
+import DependenciesTestSupport
 import Foundation
 import SQLiteData
 @testable import StowerData
@@ -7,7 +8,7 @@ import Testing
 /// The post-sync hydration scans run after every CloudKit sync. Each one
 /// scans in a read and writes only for items that have nothing to render, so
 /// these cover both halves: the first pass hydrates, the second finds nothing.
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct SyncHydrationScanTests {
     private let now = Date(timeIntervalSince1970: 10_000)
 
@@ -207,6 +208,93 @@ struct SyncHydrationScanTests {
         }
         #expect(payloads.count == 1)
         #expect(payloads.first?.contains(missingID.uuidString) == true)
+    }
+
+    // MARK: - Articles saved on another device
+
+    private func insertArticle(_ id: UUID, createdAt: Date, into database: any DatabaseWriter) async throws {
+        try await database.write { db in
+            try SavedItemSyncTable.insert {
+                SavedItemSyncTable(
+                    id: id,
+                    title: "Synced",
+                    sourceURL: "https://example.com/\(id.uuidString)",
+                    createdAt: createdAt,
+                    updatedAt: createdAt
+                )
+            }
+            .execute(db)
+        }
+    }
+
+    private func hydrationPayloads(in database: any DatabaseWriter) async throws -> [String] {
+        try await database.read { db in
+            try IngestionJobLocalTable
+                .where { $0.kind.eq(IngestionJob.Kind.hydrate.rawValue) }
+                .select(\.payload)
+                .fetchAll(db)
+        }
+    }
+
+    @Test
+    func anArticleJustSavedElsewhereIsGivenTimeForItsCaptureToArrive() async throws {
+        let (database, repository) = try makeRepository()
+        let justSaved = UUID(1)
+        let savedAWhileAgo = UUID(2)
+        try await insertArticle(justSaved, createdAt: now.addingTimeInterval(-30), into: database)
+        try await insertArticle(
+            savedAWhileAgo,
+            createdAt: now.addingTimeInterval(-StowerRepository.hydrationGracePeriod - 1),
+            into: database
+        )
+
+        try await withDependencies {
+            $0.date.now = now
+            $0.uuid = .incrementing
+        } operation: {
+            let enqueued = try await repository.enqueueHydrationJobsForMissingContent()
+            #expect(enqueued == 1)
+        }
+        let payloads = try await hydrationPayloads(in: database)
+        #expect(payloads.count == 1)
+        #expect(payloads.first?.contains(savedAWhileAgo.uuidString) == true)
+        // Nothing was written for the new one, so a later scan still sees it.
+        let placeholder = try await database.read { db in
+            try SavedItemContentLocalTable.find(justSaved).fetchOne(db)
+        }
+        #expect(placeholder == nil)
+
+        // No capture ever came: once the wait is over this device fetches it.
+        try await withDependencies {
+            $0.date.now = now.addingTimeInterval(StowerRepository.hydrationGracePeriod)
+            $0.uuid = UUIDGenerator { UUID(100) }
+        } operation: {
+            let enqueued = try await repository.enqueueHydrationJobsForMissingContent()
+            #expect(enqueued == 1)
+        }
+        #expect(try await hydrationPayloads(in: database).count == 2)
+    }
+
+    @Test
+    func anArticleWhoseCaptureHasArrivedIsInstalledStraightAway() async throws {
+        let (database, repository) = try makeRepository()
+        let id = UUID(1)
+        try await insertArticle(id, createdAt: now.addingTimeInterval(-5), into: database)
+        try await database.write { db in
+            try SavedArticleCaptureSyncTable.insert {
+                SavedArticleCaptureSyncTable(id: UUID(2), itemID: id, captureID: UUID(3))
+            }
+            .execute(db)
+        }
+
+        try await withDependencies {
+            $0.date.now = now
+            $0.uuid = .incrementing
+        } operation: {
+            let enqueued = try await repository.enqueueHydrationJobsForMissingContent()
+            #expect(enqueued == 1)
+        }
+        #expect(try await hydrationPayloads(in: database).first?.contains(id.uuidString) == true)
     }
 
     // MARK: - Tags

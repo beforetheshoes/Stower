@@ -1,0 +1,118 @@
+import Foundation
+@testable import StowerFeature
+import Testing
+import WebKit
+
+/// A restored reading position has to survive whatever the page does after
+/// the restore: pictures arriving, fonts loading, styles being applied.
+@MainActor
+@Suite
+struct ReaderPositionHoldTests {
+    @Test
+    func aRestoredPositionSurvivesThePageBeingRestyled() async throws {
+        let page = try await loadedPage()
+        await ReaderWebPageFactory.scrollToBlock(12, on: page)
+        #expect(await ReaderWebPageFactory.fetchTopBlockIndex(on: page) == 12)
+
+        try await restyle(page, pushingContentDownBy: 900)
+
+        #expect(await settledTopBlock(on: page, expecting: 12) == 12)
+    }
+
+    @Test
+    func oncePagedByTheReaderThePageIsLeftWhereTheyPutIt() async throws {
+        let page = try await loadedPage()
+        await ReaderWebPageFactory.scrollToBlock(12, on: page)
+        _ = try await page.callJavaScript("window.dispatchEvent(new Event('wheel'));")
+
+        try await restyle(page, pushingContentDownBy: 900)
+        try await Task.sleep(for: .milliseconds(400))
+
+        let top = try #require(await ReaderWebPageFactory.fetchTopBlockIndex(on: page))
+        #expect(top < 12)
+    }
+
+    @Test
+    func aJumpFromTheContentsListIsNotPulledBackToTheRestoredPosition() async throws {
+        let page = try await loadedPage()
+        await ReaderWebPageFactory.scrollToBlock(12, on: page)
+        await ReaderWebPageFactory.jumpToBlock(20, on: page)
+
+        try await restyle(page, pushingContentDownBy: 900)
+        try await Task.sleep(for: .milliseconds(400))
+
+        let top = try #require(await ReaderWebPageFactory.fetchTopBlockIndex(on: page))
+        #expect(top != 12)
+    }
+
+    /// Find in page and a tap on the status bar scroll the page without
+    /// any event on it that says the reader asked.
+    @Test
+    func aScrollThePageDidNotMakeItselfEndsTheHold() async throws {
+        let page = try await loadedPage()
+        await ReaderWebPageFactory.scrollToBlock(12, on: page)
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await page.callJavaScript("window.scrollTo(0, 0);")
+        try await Task.sleep(for: .milliseconds(200))
+
+        try await restyle(page, pushingContentDownBy: 900)
+        try await Task.sleep(for: .milliseconds(400))
+
+        let top = try #require(await ReaderWebPageFactory.fetchTopBlockIndex(on: page))
+        #expect(top == 0)
+    }
+
+    @Test
+    func theHoldLastsThroughOneChangeAfterAnother() async throws {
+        let page = try await loadedPage()
+        await ReaderWebPageFactory.scrollToBlock(12, on: page)
+        for height in [300, 900, 100, 1500] {
+            try await restyle(page, pushingContentDownBy: height)
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        #expect(await settledTopBlock(on: page, expecting: 12) == 12)
+    }
+
+    private func loadedPage() async throws -> WebPage {
+        let blocks = (0..<40)
+            .map { "<p data-block-index=\"\($0)\" style=\"height:300px;margin:0\">Block \($0)</p>" }
+            .joined()
+        let html = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width">
+            <style>html,body{margin:0}</style></head>
+            <body>\(blocks)</body></html>
+            """
+        let page = WebPage()
+        for try await event in page.load(
+            Data(html.utf8),
+            mimeType: "text/html",
+            characterEncoding: .utf8,
+            baseURL: URL(string: "https://example.com/article")!
+        ) where event == .finished {
+            break
+        }
+        await ReaderWebPageFactory.installReaderRuntime(on: page)
+        await ReaderWebPageFactory.installProgressReporter(on: page)
+        return page
+    }
+
+    /// Padding on the body is what the reader stylesheet changes, and it is
+    /// a change WebKit's own scroll anchoring does not follow.
+    private func restyle(_ page: WebPage, pushingContentDownBy height: Int) async throws {
+        _ = try await page.callJavaScript(
+            "document.body.style.paddingTop = '\(height)px';"
+        )
+    }
+
+    /// The page re-anchors when its next frame is laid out, so the answer is
+    /// asked for until it is the one expected or time runs out.
+    private func settledTopBlock(on page: WebPage, expecting expected: Int) async -> Int? {
+        var top: Int?
+        for _ in 0..<40 {
+            top = await ReaderWebPageFactory.fetchTopBlockIndex(on: page)
+            if top == expected { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return top
+    }
+}

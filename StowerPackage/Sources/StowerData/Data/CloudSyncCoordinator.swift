@@ -1,9 +1,12 @@
+import Dependencies
 import Foundation
 
 actor CloudSyncCoordinator {
     private let syncNowImpl: @Sendable () async throws -> Void
     private let emit: @Sendable (CloudSyncStatus) -> Void
     private var pendingTask: Task<Void, Never>?
+    @Dependency(\.date.now)
+    private var currentDate
 
     init(
         syncNow: @escaping @Sendable () async throws -> Void,
@@ -29,7 +32,7 @@ actor CloudSyncCoordinator {
         pendingTask?.cancel()
         pendingTask = nil
 
-        let now = Date.now
+        let now = currentDate
         emit(CloudSyncStatus(state: .available, lastSyncAttempt: now, lastSyncSuccess: nil))
         do {
             try await syncNowImpl()

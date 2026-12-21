@@ -21,15 +21,21 @@ public struct ArticleSaveClient: Sendable {
     public var save: @Sendable (URL) async throws -> ArticleSaveResult
     public var refresh: @Sendable (UUID, URL) async throws -> ArticleSaveResult
     public var hydrate: @Sendable (UUID, URL) async throws -> ArticleSaveResult
+    /// Saves just the article's text so it can be read while `save` captures
+    /// the page. Returns the new article, or nil when there was nothing to
+    /// do: the library already has it, or its text needs the full capture.
+    public var saveReadableText: @Sendable (URL) async throws -> SavedItem?
 
     public init(
         save: @escaping @Sendable (URL) async throws -> ArticleSaveResult,
         refresh: @escaping @Sendable (UUID, URL) async throws -> ArticleSaveResult,
-        hydrate: @escaping @Sendable (UUID, URL) async throws -> ArticleSaveResult
+        hydrate: @escaping @Sendable (UUID, URL) async throws -> ArticleSaveResult,
+        saveReadableText: @escaping @Sendable (URL) async throws -> SavedItem? = { _ in nil }
     ) {
         self.save = save
         self.refresh = refresh
         self.hydrate = hydrate
+        self.saveReadableText = saveReadableText
     }
 
     public static let failing = ArticleSaveClient(
@@ -44,10 +50,44 @@ public struct ArticleSaveClient: Sendable {
             var repository
             @Dependency(\.urlIngestionClient)
             var ingestionClient
-            let result = try await ingestionClient.ingest(url)
-            try Task.checkCancellation()
-            let item = try await repository.createItemFromIngestion(result)
-            return try await finish(result: result, item: item, repository: repository)
+            // A retry puts an article whose earlier capture failed back to
+            // "still saving".
+            try? await repository.markProvisionalCapture(url.absoluteString, nil)
+            var captured: IngestionResult?
+            do {
+                // A page that needs its scripts to produce its text has
+                // none to fetch ahead of time; the capture reports it as soon
+                // as the page has rendered. Saving it is a no-op when the
+                // text is already there.
+                let result = try await WebCaptureProgress.$onText.withValue({ text in
+                    _ = try? await repository.createProvisionalItem(text)
+                }, operation: {
+                    try await ingestionClient.ingest(url)
+                })
+                captured = result
+                try Task.checkCancellation()
+                // Finishes the article in place if its text was saved ahead
+                // of this capture.
+                let item = try await repository.createItemFromIngestion(result)
+                return try await finish(result: result, item: item, repository: repository)
+            } catch {
+                // Nothing will install what was captured.
+                if let artifact = captured?.webCapture {
+                    try? FileManager.default.removeItem(at: artifact.stagedPackageURL.deletingLastPathComponent())
+                }
+                // The text that was saved first stays readable; say why the
+                // offline copy is missing. Being backgrounded or cancelled is
+                // not a failure: the job runs again. Nor is an article that
+                // was deleted meanwhile.
+                if !(Task.isCancelled || error is CancellationError
+                    || error is SaveCancelledError || error.isDatabaseSuspension) {
+                    try? await repository.markProvisionalCapture(
+                        url.absoluteString,
+                        ProvisionalContentStatus.failureMessage(error.localizedDescription)
+                    )
+                }
+                throw error
+            }
         },
         refresh: { itemID, url in
             @Dependency(\.stowerRepository)
@@ -109,6 +149,15 @@ public struct ArticleSaveClient: Sendable {
                 throw ArticleSaveError.itemNoLongerExists
             }
             return try await finish(result: result, item: item, repository: repository)
+        },
+        saveReadableText: { url in
+            @Dependency(\.stowerRepository)
+            var repository
+            @Dependency(\.readableTextClient)
+            var readableTextClient
+            guard let result = try await readableTextClient.fetch(url) else { return nil }
+            try Task.checkCancellation()
+            return try await repository.createProvisionalItem(result)
         }
     )
 

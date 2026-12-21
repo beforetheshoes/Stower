@@ -1,4 +1,5 @@
 import Dependencies
+import DependenciesTestSupport
 import Foundation
 import SQLiteData
 @testable import StowerData
@@ -80,7 +81,7 @@ actor InMemoryCloudAssetStore {
     }
 }
 
-@Suite
+@Suite(.dependencies { $0.controlRepositoryWrites() })
 struct CloudAssetServiceTests {
     struct Fixture {
         var database: any DatabaseWriter

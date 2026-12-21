@@ -7,7 +7,12 @@ import Foundation
 import Testing
 
 @MainActor
-@Suite(.dependencies { try $0.bootstrapStowerDatabase(enableSync: false) })
+@Suite(
+    .dependencies {
+        try $0.bootstrapStowerDatabase(enableSync: false)
+        $0.controlRepositoryWrites()
+    }
+)
 struct SidebarFeatureTests {
     @Dependency(\.stowerRepository)
     var repository

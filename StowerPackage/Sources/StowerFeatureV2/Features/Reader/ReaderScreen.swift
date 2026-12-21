@@ -582,9 +582,9 @@ public struct ReaderScreen: View {
 
     private func partialCaptureWarning(for item: SavedItem) -> String {
         let warnings = ArticleCapturePackage.metadata(for: item.id)?.warnings ?? []
-        return warnings.isEmpty
-            ? "Some article media could not be saved for offline use."
-            : warnings.joined(separator: " ")
+        guard warnings.isEmpty else { return warnings.joined(separator: " ") }
+        // No package at all: the text was saved but the capture failed.
+        return item.processingError ?? "Some article media could not be saved for offline use."
     }
 
     private func partialCaptureBanner(for item: SavedItem) -> some View {
@@ -661,6 +661,18 @@ public struct ReaderScreen: View {
         hasher.combine(item.renderFormat.rawValue)
         hasher.combine(item.captureVersion)
         hasher.combine(store.effectiveRenderFormat.rawValue)
+        // A captured article is shown from its archive, which is on disk
+        // before the reader opens. The document and source HTML arrive a
+        // moment later and are not part of what is shown, so they must not
+        // count as new content: the page that had already started loading
+        // was thrown away and loaded again from the start.
+        if item.captureVersion > 0,
+           ArticleCapturePackage.archiveURL(
+               for: item.id,
+               original: store.effectiveRenderFormat == .webView
+           ) != nil {
+            return hasher.finalize()
+        }
         // `utf8.count` is constant-time; `count` walks every character of
         // what can be megabytes of HTML, on each body pass.
         hasher.combine(store.sourceHTML?.utf8.count)

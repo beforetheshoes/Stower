@@ -661,6 +661,16 @@ public struct AppFeature {
                 }
                 return .none
 
+            case .reader(.presented(.retryFinished(.some))):
+                // A Refresh that saved the page closes its failed save, so
+                // the notice about it has to go too.
+                let repository = self.repository
+                return .run { send in
+                    guard let jobs = await reportingErrors({ try await repository.fetchFailedIngestionJobs() })
+                    else { return }
+                    await send(.ingestion(.failedImportsLoaded(FailedImport.list(from: jobs))))
+                }
+
             case let .reader(.presented(.delegate(.done(itemID, wasUnread)))):
                 if wasUnread, let item = state.reader?.item {
                     state.recentlyCompletedItem = item

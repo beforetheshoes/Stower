@@ -14,6 +14,11 @@ public struct ContentView: View {
     public var body: some View {
         AppView(store: store)
             .task { store.send(.onAppear) }
+            .task {
+                // After launch has settled, so it does not compete with it.
+                try? await Task.sleep(for: .seconds(1))
+                ReaderPagePool.shared.warm()
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {
                 case .background:
@@ -32,6 +37,7 @@ public struct ContentView: View {
                         store.send(.sceneDidEnterBackground)
                     }
                     DatabaseSuspensionObserver.suspend()
+                    ReaderPagePool.shared.drain()
                 case .active:
                     DatabaseSuspensionObserver.resume()
                     // When the user returns to Stower after sharing a URL from
@@ -41,6 +47,7 @@ public struct ContentView: View {
                     // it. Re-drain the queue and reload the library whenever
                     // the scene becomes active.
                     store.send(.sceneDidBecomeActive)
+                    ReaderPagePool.shared.warm()
                 case .inactive:
                     break
                 @unknown default:
