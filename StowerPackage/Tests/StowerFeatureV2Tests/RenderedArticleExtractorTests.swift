@@ -111,6 +111,86 @@ struct RenderedArticleExtractorTests {
         #expect(!result.readerHTML.contains("Processed fallback"))
     }
 
+    private func readerHTML(_ body: String) throws -> String {
+        let prose = String(repeating: "<p>Enough words here to count as the prose of an article, with commas.</p>", count: 4)
+        return try RenderedArticleExtractor.extract(
+            renderedHTML: "<html><body><article>\(body)\(prose)</article></body></html>",
+            sourceURL: URL(string: "https://example.com/story")!
+        ).readerHTML
+    }
+
+    @Test
+    func iconsThePageShowedSmallAreDropped() throws {
+        let html = try readerHTML("""
+            <div><svg class="section-icon" viewBox="0 0 40 40" data-stower-size="20x20"><path d="M0 0h1"/></svg></div>
+            <div><svg class="closed-menu-icon" viewBox="0 0 512 512" data-stower-size="0x0"><path d="M0 0h1"/></svg></div>
+            <div><img class="avatar" src="/avatar.jpg" data-stower-size="40x40"></div>
+            """)
+        #expect(!html.contains("<svg"))
+        #expect(!html.contains("avatar.jpg"))
+        #expect(!html.contains("data-stower-size"))
+    }
+
+    @Test
+    func drawingsKeepTheSizeThePageShowed() throws {
+        let html = try readerHTML("""
+            <svg class="chart" viewBox="0 0 40 40" data-stower-size="600.4x300"><path d="M0 0h1"/></svg>
+            <p>Press the <svg class="inline" viewBox="0 0 40 40" data-stower-size="16x16"><path d="M0 0h1"/></svg> button.</p>
+            <svg class="hidden-chart" viewBox="0 0 700 300" data-stower-size="0x0"><text>1990</text></svg>
+            <svg class="formula" width="10ex" viewBox="0 0 900 40" data-stower-size="60x14"><path d="M0 0h1"/></svg>
+            """)
+        func tag(_ name: String) throws -> String {
+            let start = try #require(html.range(of: "<svg class=\"\(name)\""))
+            return String(html[start.lowerBound...].prefix { $0 != ">" })
+        }
+        #expect(try tag("chart").contains("width=\"601\""))
+        #expect(try tag("inline").contains("width=\"16\""))
+        #expect(try tag("hidden-chart").contains("width=\"700\""))
+        #expect(try tag("formula").contains("width=\"10ex\""))
+    }
+
+    @Test
+    func onePhotoAtTwoSizesIsShownOnceAtTheLargerSize() throws {
+        let html = try readerHTML("""
+            <a href="/wp/Getty-229.jpg">
+            <img class="hidden" width="640" height="427" src="/wp/Getty-229-640x427.jpg">
+            <img width="1152" height="648" src="/wp/Getty-229-1152x648-1797888418.jpg"></a>
+            <img src="/wp/Getty-230-640x427.jpg">
+            """)
+        #expect(html.components(separatedBy: "<img").count == 3)
+        #expect(!html.contains("Getty-229-640x427.jpg"))
+        #expect(html.contains("Getty-229-1152x648-1797888418.jpg"))
+        #expect(html.contains("Getty-230-640x427.jpg"))
+    }
+
+    @Test
+    func theLeadPhotoComesOutOfTheArticlesHeader() throws {
+        let html = try readerHTML("""
+            <header><span>RECAP VIBES</span><h1>Runners build their own recaps</h1>
+            <p>Developers are turning a free data export into cards they can share.</p>
+            <a href="/author">A. Writer</a> <time datetime="2026-12-21">Dec 21</time> |
+            <div><a href="/full.jpg"><img src="/lead.jpg" width="1152" height="648"></a>
+            <div class="caption">Credit: A Photographer</div></div></header>
+            <section><header><h2>What comes next</h2></header></section>
+            """)
+        let article = try #require(html.range(of: "<article")).lowerBound
+        let body = String(html[article...])
+        #expect(!body.contains("<header"))
+        #expect(body.contains("lead.jpg"))
+        #expect(body.contains(/<figcaption>\s*Credit: A Photographer\s*<\/figcaption>/))
+        #expect(body.contains("turning a free data export"))
+        #expect(body.contains("What comes next"))
+        #expect(!body.contains("RECAP VIBES"))
+        #expect(!body.contains("A. Writer"))
+    }
+
+    @Test
+    func panelsHiddenUntilOpenedAreNotArticleText() throws {
+        let html = try readerHTML("<div x-cloak x-show=\"open\"><span>Story text</span></div><iframe title=\"Player\"></iframe>")
+        #expect(!html.contains("Story text"))
+        #expect(!html.contains("<iframe"))
+    }
+
     @Test
     func removesUnsafeSchemesAndTrackingPixels() throws {
         let result = try RenderedArticleExtractor.extract(

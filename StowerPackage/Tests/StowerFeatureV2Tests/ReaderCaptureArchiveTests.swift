@@ -116,6 +116,14 @@ struct ReaderCaptureArchiveTests {
             ("<svg><a href=\"\(url)\"></a></svg>", "<svg><a href=\"\(url)\"></a></svg>"),
             ("<video poster=\"\(url)\" controls></video>", "<video poster=\"\(served)\" controls></video>"),
             ("<img src=\(url)>", "<img src=\(served)>"),
+            // An icon saved without a size would fill the page.
+            (
+                "<svg viewBox=\"0 0 40 40\"><svg viewBox=\"0 0 9 9\"></svg></svg>",
+                "<svg viewBox=\"0 0 40 40\" width=\"1.25em\"><svg viewBox=\"0 0 9 9\"></svg></svg>"
+            ),
+            ("<svg width=\"300\" viewBox=\"0 0 40 40\"></svg>", "<svg width=\"300\" viewBox=\"0 0 40 40\"></svg>"),
+            ("<svg viewBox=\"0 0 40 40\"><text>1</text></svg>", "<svg viewBox=\"0 0 40 40\"><text>1</text></svg>"),
+            ("<svg viewBox=\"0 0 640 400\"></svg>", "<svg viewBox=\"0 0 640 400\"></svg>"),
             (
                 "<source srcset=\"\(url) 1x, \(url) 2x, https://other.example/c.png 3x\">",
                 "<source srcset=\"\(served) 1x, \(served) 2x, https://other.example/c.png 3x\">"

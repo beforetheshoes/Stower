@@ -169,6 +169,29 @@ struct WebArticleCaptureIntegrationTests {
         #expect(!captured.ingestion.plainText.contains("has written for many publications"))
     }
 
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func iconsSizedByTheSiteDoNotFillTheReader() async throws {
+        let server = try SlowImageServer(imageDelay: .zero)
+        let port = try await server.start()
+        defer { server.stop() }
+        let sourceURL = try #require(URL(string: "http://localhost:\(port)/icons"))
+
+        let captured = try await WebArticleCaptureClient.live.capture(sourceURL)
+        let package = captured.artifact.stagedPackageURL
+        defer { try? FileManager.default.removeItem(at: package.deletingLastPathComponent()) }
+        let itemID = UUID()
+        defer { AssetArchiver.deleteArchive(for: itemID) }
+        try ArticleCapturePackage.install(captured.artifact, for: itemID)
+
+        let archiveURL = try #require(ArticleCapturePackage.archiveURL(for: itemID, original: false))
+        let html = try #require(ReaderCaptureArchive.unpackNow(Data(contentsOf: archiveURL))).html
+        #expect(!html.contains("section-icon"))
+        #expect(!html.contains("menu-icon"))
+        #expect(!html.contains("Text settings panel"))
+        #expect(html.contains("width=\"300\""))
+    }
+
     private func archivedResourceURLs(in archiveURL: URL) throws -> [String] {
         let plist = try PropertyListSerialization.propertyList(
             from: Data(contentsOf: archiveURL),
@@ -224,6 +247,8 @@ private final class SlowImageServer: Sendable {
                     Self.respond(on: connection, type: "image/png", body: Self.onePixelPNG)
                 } else if path.hasSuffix("/essay") {
                     Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.essayPage.utf8))
+                } else if path.hasSuffix("/icons") {
+                    Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.iconPage.utf8))
                 } else {
                     Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.page.utf8))
                 }
@@ -272,6 +297,19 @@ private final class SlowImageServer: Sendable {
 
     private static let essayParagraph = """
         <p>The surveyor cut a mark into the wall, and from that mark every height in the country was measured, one careful line after another, across fields, rivers, and hills. It was slow work, done by hand, and it was done well enough to last.</p>
+        """
+
+    private static let iconPage = """
+        <!doctype html><html><head><title>Icon fixture</title>
+        <style>.small { width: 20px; height: 20px; } .chart { width: 300px; }</style></head><body>
+        <article><h1>Icon fixture</h1>
+        <span><svg class="small section-icon" viewBox="0 0 40 40"><path d="M0 0h40v40H0z"/></svg></span>
+        \(essayParagraph)
+        <div style="display: none"><svg class="small menu-icon" viewBox="0 0 40 40"><path d="M0 0h40v40H0z"/></svg>
+        <span>Text settings panel</span></div>
+        <svg class="chart" viewBox="0 0 40 20"><path d="M0 0h40v20H0z"/></svg>
+        \(essayParagraph)\(essayParagraph)</article>
+        <script>var settings = "\(String(repeating: "x", count: 60_000))";</script></body></html>
         """
 
     private static let essayPage = """

@@ -147,6 +147,7 @@ private final class WebArticleCaptureSession {
             completeness = .partial
             warnings.append("Some images had not finished loading when the page was saved.")
         }
+        try await annotateRenderedSizes()
         try await annotateHiddenContent()
 
         let finalURL = webView.url ?? sourceURL
@@ -276,6 +277,32 @@ private final class WebArticleCaptureSession {
             """)
     }
 
+    /// Records the size the page shows its drawings and shrunken images at.
+    ///
+    /// Extraction leaves the site's style sheets out, and with them the only
+    /// thing that says a drawing is a 20-point icon. An image is recorded
+    /// only when the page shows it small, like an author's portrait, and it
+    /// is really larger; any other is shown at its own size, up to the width
+    /// of the page.
+    private func annotateRenderedSizes() async throws {
+        let attribute = RenderedArticleExtractor.renderedSizeAttribute
+        try await javascriptVoid("""
+            (() => {
+              const small = 200;
+              for (const element of document.querySelectorAll('svg, img')) {
+                const box = element.getBoundingClientRect();
+                if (element.localName === 'img') {
+                  if (!element.complete || !box.width || !box.height) continue;
+                  if (Math.max(box.width, box.height) > small) continue;
+                  if (element.naturalWidth <= box.width) continue;
+                }
+                element.setAttribute('\(attribute)', `${box.width}x${box.height}`);
+              }
+              return true;
+            })()
+            """)
+    }
+
     /// Marks elements the page is not actually showing, so extraction can drop
     /// them.
     ///
@@ -300,7 +327,9 @@ private final class WebArticleCaptureSession {
     ///   * Anything containing media is left alone. Carousels legitimately
     ///     hide every slide but the active one, so marking on visibility alone
     ///     deleted whole galleries — on a How-To Geek article, 20 of its 26
-    ///     images sat inside a `display:none` wrapper.
+    ///     images sat inside a `display:none` wrapper. A drawing counts only
+    ///     when it has labels or pictures in it, as a chart does: every closed
+    ///     menu has icons.
     ///   * If marking would hide nearly all of the page's text the whole pass
     ///     is abandoned, so a page still mid-hydration is never gutted.
     private func annotateHiddenContent() async throws {
@@ -309,11 +338,22 @@ private final class WebArticleCaptureSession {
               const body = document.body;
               if (!body) return true;
 
-              const totalText = (body.textContent || '').trim().length;
-              const MEDIA = 'img, picture, video, audio, figure, iframe, svg';
+              // Scripts sit in the page as undisplayed text, often far more
+              // of it than the article: counted, they make any page look as
+              // if hiding things would leave too little of it.
+              const CODE = 'script, style, noscript, template';
+              const textLength = (el) => {
+                let length = (el.textContent || '').trim().length;
+                for (const code of el.querySelectorAll(CODE)) length -= (code.textContent || '').length;
+                return Math.max(0, length);
+              };
+              const totalText = textLength(body);
+              const MEDIA = 'img, picture, video, audio, figure, iframe, svg:has(text, image)';
               const candidates = [];
               for (const el of body.querySelectorAll('*')) {
-                if (el.closest('[data-stower-hidden]')) continue;
+                if (el.matches(CODE) || el.closest('[data-stower-hidden]')) continue;
+                // Already inside something hidden, and counted with it.
+                if (candidates.length && candidates[candidates.length - 1].contains(el)) continue;
                 const style = window.getComputedStyle(el);
                 if (style.display !== 'none'
                     && style.visibility !== 'hidden'
@@ -330,7 +370,7 @@ private final class WebArticleCaptureSession {
               // Bail out if what is left would be too thin to be the article.
               let hiddenText = 0;
               for (const el of candidates) {
-                hiddenText += (el.textContent || '').trim().length;
+                hiddenText += textLength(el);
               }
               if (totalText > 0 && (totalText - hiddenText) < Math.max(400, totalText * 0.15)) {
                 return true;

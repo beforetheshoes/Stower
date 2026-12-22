@@ -62,6 +62,27 @@ struct ReaderDocumentHTMLBuilderTests {
     }
 
     @Test
+    func aLeadImageTheArticleOpensWithIsNotDrawnTwice() {
+        let item = SavedItem(
+            title: "Reader",
+            content: "Body",
+            sourceURL: "https://example.com/article",
+            renderFormat: .structuredV1,
+            heroImageURL: "https://example.com/wp/lead-1152x648-99.jpg"
+        )
+        func html(figure: String) -> String {
+            let media = MediaDescriptor(kind: .image, sourceURL: figure)
+            return ReaderDocumentHTMLBuilder.buildReaderHTML(
+                item: item,
+                document: ReaderDocument(title: item.title, blocks: [.paragraph([.text("Kicker")]), .figure(media: media)]),
+                appearance: ReaderAppearanceSettings()
+            )
+        }
+        #expect(!html(figure: "https://example.com/wp/lead-640x427.jpg").contains("<img class=\"stower-hero\""))
+        #expect(html(figure: "https://example.com/wp/other-640x427.jpg").contains("<img class=\"stower-hero\""))
+    }
+
+    @Test
     func bookImagesAreServedByFilenameEvenWithoutALocalPath() {
         let item = SavedItem(
             title: "Book",
