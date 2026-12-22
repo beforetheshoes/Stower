@@ -14,6 +14,11 @@ struct ReaderCaptureMarkup {
     private var position = 0
     /// Whether the tag being rewritten has a `src` the archive does not hold.
     private var loadsFromNetwork = false
+    /// The size and `viewBox` of the tag being rewritten, for a drawing.
+    private var hasWidth = false
+    private var viewBox = ""
+    /// Where the outermost drawing being walked ends.
+    private var drawingEnd = 0
     private(set) var used = Set<String>()
 
     init(served: [String: String]) {
@@ -28,6 +33,7 @@ struct ReaderCaptureMarkup {
         output.reserveCapacity(input.count)
         position = 0
         used = []
+        drawingEnd = 0
 
         while position < input.count {
             guard input[position] == Self.lessThan else {
@@ -54,6 +60,8 @@ struct ReaderCaptureMarkup {
         let name = string(position + 1, nameEnd).lowercased()
         copy(upTo: nameEnd)
         loadsFromNetwork = false
+        hasWidth = false
+        viewBox = ""
         while position < input.count, input[position] != Self.greaterThan {
             if Self.isSpace(input[position]) || input[position] == Self.slash {
                 copy(upTo: position + 1)
@@ -67,6 +75,12 @@ struct ReaderCaptureMarkup {
         // that never answers. One that loads lazily is not waited for.
         if name == "img", loadsFromNetwork {
             output += Array(" loading=\"lazy\"".utf8)
+        }
+        if name == "svg", position >= drawingEnd {
+            drawingEnd = closingTag(name)
+            if isUnsizedIcon(endingAt: drawingEnd) {
+                output += Array(" width=\"1.25em\"".utf8)
+            }
         }
         copy(upTo: position + 1)
 
@@ -82,6 +96,18 @@ struct ReaderCaptureMarkup {
         default:
             break
         }
+    }
+
+    /// Whether the drawing here is one of the site's icons, saved without the
+    /// style sheet that kept it small. Articles captured before icons were
+    /// measured have them, each drawn as wide as the page.
+    private func isUnsizedIcon(endingAt end: Int) -> Bool {
+        guard !hasWidth else { return false }
+        let sides = viewBox.split { $0 == "," || $0.isWhitespace }.compactMap { Double($0) }
+        guard sides.count == 4, max(sides[2], sides[3]) <= RenderedArticleExtractor.largestIconSide else { return false }
+        // Charts are labelled; an icon is only shapes.
+        let drawing = string(position, end)
+        return !drawing.contains("<text") && !drawing.contains("<image")
     }
 
     private mutating func rewriteAttribute(ofTag tag: String, allowing scheme: String) {
@@ -130,6 +156,11 @@ struct ReaderCaptureMarkup {
         }
         copy(upTo: valueStart)
         let value = string(valueStart, valueEnd)
+        if name == "width" {
+            hasWidth = true
+        } else if name == "viewbox" {
+            viewBox = value
+        }
         if let rewritten = rewriting(value, of: name, in: tag, allowing: scheme) {
             output += Array(rewritten.utf8)
             position = valueEnd

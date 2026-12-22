@@ -231,12 +231,15 @@ func dedupeMedia(_ input: [MediaDescriptor]) -> [MediaDescriptor] {
 /// and once in the thumbnail rail — differing only by `?w=750` versus
 /// `?w=1736`. Keying on the full URL treated those as two photos, so every
 /// gallery appeared twice: once large, once small.
+///
+/// WordPress puts the size in the file name instead: `photo-640x427.jpg` and
+/// `photo-1152x648-1797888418.jpg` are both `photo.jpg`.
 func mediaIdentity(_ sourceURL: String) -> String {
     guard let components = URLComponents(string: sourceURL) else { return sourceURL }
     guard let host = components.host, !components.path.isEmpty else { return sourceURL }
     // Some CDNs (Substack, Cloudinary) encode the original URL *inside* the
     // path, so the path alone still identifies the image uniquely.
-    return host.lowercased() + components.path
+    return host.lowercased() + components.path.replacing(/-\d{2,5}x\d{2,5}(?:-\d+)?(?=\.[A-Za-z0-9]+$)/, with: "")
 }
 
 func dedupeEmbeds(_ input: [EmbedDescriptor]) -> [EmbedDescriptor] {

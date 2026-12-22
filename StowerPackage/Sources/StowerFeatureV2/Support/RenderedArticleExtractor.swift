@@ -93,6 +93,11 @@ enum RenderedArticleExtractor {
         // resolves this in the capture WebView, where computed styles exist.
         "[data-stower-hidden]",
 
+        // The same thing said in markup: a menu or panel that Alpine keeps
+        // hidden until it is opened. It is all the text-first copy has to go
+        // by, since nothing renders the page there.
+        "[x-cloak][x-show]",
+
         // Publishers mark non-article furniture with `data-nosnippet` so search
         // engines skip it — the same signal works here. It reliably covers
         // author bios, subscription pitches and "related" rails.
@@ -136,6 +141,7 @@ enum RenderedArticleExtractor {
         let root = try selectRoot(document, readability: readability, sourceURL: sourceURL)
         let article = root.copy() as! Element
         try sanitize(article, sourceURL: sourceURL)
+        try settleHeaders(article)
         try removeLeadingTitleHeading(article, title: metadata.title)
         try addBlockIndices(article)
 
@@ -372,6 +378,50 @@ enum RenderedArticleExtractor {
         try heading.remove()
     }
 
+    /// Keeps the lead image and standfirst of the article's own `<header>`
+    /// and drops the rest of it.
+    ///
+    /// The reader draws the title, byline and date itself, and its styles
+    /// hide any other `<header>`. Publishers put the lead photo in there
+    /// too, so it was saved and then never shown.
+    private static func settleHeaders(_ article: Element) throws {
+        let articleLength = try article.text().count
+        for header in try article.select("header").array() {
+            let length = try header.text().count
+            // The heading of a section, or a page that is one big header.
+            guard try !header.select("h1, time").isEmpty(), length <= 1000, length * 2 <= articleLength else {
+                try header.tagName("div")
+                continue
+            }
+            let captions = try header.select("[class*=caption]").array()
+            var caption = try captions.first { !$0.hasAncestor(matching: ["figure"]) }?.text() ?? ""
+            for element in try header.select("figure, picture, img, video, p, h2").array()
+            where !element.hasAncestor(matching: ["figure", "picture"]) {
+                switch element.tagName().lowercased() {
+                case "p", "h2":
+                    let isByline = try !element.select("time, [rel=author], [class*=byline], [class*=author], [class*=date]").isEmpty()
+                    if !isByline, try element.text().count >= 40 {
+                        try header.before(element)
+                    }
+                case "picture", "img":
+                    guard let image = try element.select("img").first(), couldBeHero(image),
+                          !isLikelyAvatarImage(combined: try image.className().lowercased(), width: nil, height: nil)
+                    else { continue }
+                    let figure = Element(try Tag.valueOf("figure"), header.getBaseUri())
+                    try header.before(figure)
+                    try figure.appendChild(element)
+                    if !caption.isEmpty, caption.count <= 300 {
+                        try figure.appendElement("figcaption").text(caption)
+                        caption = ""
+                    }
+                default:
+                    try header.before(element)
+                }
+            }
+            try header.remove()
+        }
+    }
+
     private static func semanticOverlap(_ element: Element, _ needle: String) -> Double {
         let haystack = normalizedText((try? element.text()) ?? "")
         if haystack.contains(needle) {
@@ -400,9 +450,12 @@ enum RenderedArticleExtractor {
     private static func sanitize(_ root: Element, sourceURL: URL) throws {
         try removeFormDrivenWidgets(root)
         try root.select(removalSelector).remove()
+        try settleGraphicSizes(root)
         try root.select("script,style,link,meta,base,object,embed,canvas,noscript,template").remove()
         try root.select("svg script,svg foreignObject,svg animate,svg set").remove()
 
+        // A player its script never filled in is an empty box.
+        try root.select("iframe:not([src])").remove()
         for iframe in try root.select("iframe[src]").array() {
             let url = try iframe.attr("abs:src")
             let launcher = Element(try Tag.valueOf("p"), sourceURL.absoluteString)
@@ -489,21 +542,80 @@ enum RenderedArticleExtractor {
         }
     }
 
+    /// Where the capture records the size, in points, that the page showed a
+    /// graphic at: `20x20`, or `0x0` for one it was not showing.
+    static let renderedSizeAttribute = "data-stower-size"
+
+    /// The largest side of something that is an icon and not an illustration.
+    static let largestIconSide = 64.0
+
+    /// Gives each graphic the size the page showed it at, and drops the
+    /// page's own icons.
+    ///
+    /// Sites size their icons with their style sheet, which the reader page
+    /// does not have. An inline SVG without a size of its own then fills the
+    /// width of the page: an Ars Technica article opened with a 20-point
+    /// section icon as wide as the text, followed by its settings buttons.
+    private static func settleGraphicSizes(_ root: Element) throws {
+        for graphic in try root.select("svg, img[\(renderedSizeAttribute)]").array() {
+            let isDrawing = graphic.tagName().lowercased() == "svg"
+            // Part of a larger drawing, or of an equation, which is sized in
+            // the text's own units.
+            let declaredWidth = try graphic.attr("width")
+            if isDrawing, graphic.hasAncestor(matching: ["svg", "mjx-container"]) || declaredWidth.hasSuffix("ex") {
+                continue
+            }
+            let shown = size(try graphic.attr(renderedSizeAttribute), separator: "x")
+            if let shown, shown.width > 0, shown.height > 0 {
+                if max(shown.width, shown.height) <= largestIconSide,
+                   !graphic.hasAncestor(matching: ["p", "li", "td", "th", "dd", "figure"]) {
+                    try graphic.remove()
+                    continue
+                }
+                try graphic.attr("width", String(Int(shown.width.rounded(.up))))
+                try graphic.attr("height", String(Int(shown.height.rounded(.up))))
+            } else if isDrawing {
+                // Charts are labelled; an icon is only shapes.
+                if shown != nil, try graphic.select("text, image").isEmpty() {
+                    try graphic.remove()
+                } else if !graphic.hasAttr("width"),
+                          let drawn = size(try graphic.attr("viewBox"), separator: " ") {
+                    try graphic.attr("width", String(Int(drawn.width.rounded(.up))))
+                }
+            }
+        }
+    }
+
+    /// The last two numbers of `text`: a `20x20`, or a `viewBox`.
+    private static func size(_ text: String, separator: Character) -> CGSize? {
+        let numbers = text
+            .split { $0 == separator || $0 == "," || $0.isWhitespace }
+            .compactMap { Double($0) }
+        guard numbers.count >= 2, numbers.allSatisfy({ $0.isFinite && abs($0) < 100_000 }) else { return nil }
+        return CGSize(width: numbers[numbers.count - 2], height: numbers[numbers.count - 1])
+    }
+
     /// Drops repeats of an image already present earlier in the article.
+    /// The first one keeps its place and takes the largest copy.
     ///
     /// Galleries emit each photo twice — once in the carousel and once in the
     /// thumbnail rail — differing only by the resize parameters in the query
     /// string, so the reader showed every gallery twice: full size, then
     /// postage-stamp size.
     private static func removeDuplicateImages(_ root: Element) throws {
-        var seen = Set<String>()
+        var seen = [String: Element]()
         for image in try root.select("img").array() {
             let absolute = (try? image.attr("abs:src")) ?? ""
             let source = absolute.isEmpty ? ((try? image.attr("src")) ?? "") : absolute
             guard !source.isEmpty else { continue }
 
             let key = mediaIdentity(source)
-            if seen.contains(key) {
+            if let first = seen[key] {
+                if declaredArea(image) > declaredArea(first) {
+                    for name in ["src", "width", "height"] {
+                        try first.attr(name, try image.attr(name))
+                    }
+                }
                 // Take the enclosing figure/picture with it so no empty
                 // wrapper (or orphaned caption) is left on the page.
                 var target: Element = image
@@ -514,9 +626,14 @@ enum RenderedArticleExtractor {
                 }
                 try target.remove()
             } else {
-                seen.insert(key)
+                seen[key] = image
             }
         }
+    }
+
+    private static func declaredArea(_ image: Element) -> Int {
+        let sides = ["width", "height"].map { (try? image.attr($0)).flatMap(Int.init) ?? 0 }
+        return sides.allSatisfy { (1...100_000).contains($0) } ? sides[0] * sides[1] : 0
     }
 
     /// Removes quiz / poll / survey widgets whole, rather than leaving their

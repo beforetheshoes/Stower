@@ -64,7 +64,7 @@ public enum ReaderDocumentHTMLBuilder {
         // For YouTube documents the first body block is already a rich
         // thumbnail card, so skip the header's banner image to avoid
         // duplicating the same thumbnail twice in the reader.
-        let suppressHero = isYouTubeDocument(document)
+        let suppressHero = isYouTubeDocument(document) || opensWithLeadImage(document, of: item)
         html += renderHeader(item: item, suppressHero: suppressHero)
 
         for (index, block) in document.blocks.enumerated() {
@@ -129,6 +129,17 @@ public enum ReaderDocumentHTMLBuilder {
             return true
         }
         return false
+    }
+
+    /// Whether the article shows its lead image itself, near the top, where
+    /// drawing it in the header as well would show the same photo twice.
+    private static func opensWithLeadImage(_ document: ReaderDocument, of item: SavedItem) -> Bool {
+        guard let hero = item.heroImageURL, !hero.isEmpty else { return false }
+        let identity = mediaIdentity(hero)
+        return document.blocks.prefix(8).contains { block in
+            guard case .figure(let media) = block else { return false }
+            return mediaIdentity(media.sourceURL) == identity
+        }
     }
 
     private static func renderHeader(item: SavedItem, suppressHero: Bool = false) -> String {
