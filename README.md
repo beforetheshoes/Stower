@@ -70,7 +70,7 @@ xcodebuild test \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-CI currently runs SwiftLint only. Hosted runners do not include Xcode 27 yet, so builds and tests are run locally before a pull request; build and test jobs can be added once a hosted image has Xcode 27.
+CI runs SwiftLint, the package tests, and the macOS and iOS builds on every pull request. UI tests are run locally before a pull request.
 
 ## Data and synchronization
 
