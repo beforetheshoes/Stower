@@ -231,6 +231,8 @@ public struct ReaderFeature {
             /// The reader scrolled to the end of an unread article and marked
             /// it read. The reader stays open.
             case finishedReading(itemID: UUID)
+            /// A refresh met the site's check, which only the user can pass.
+            case verificationRequired(itemID: UUID, url: URL)
         }
     }
 
@@ -682,6 +684,9 @@ public struct ReaderFeature {
                         await send(.retryFinished(refreshed.item))
                     } catch is CancellationError {
                         return
+                    } catch let error as SiteVerificationRequiredError {
+                        await send(.failed(error.localizedDescription))
+                        await send(.delegate(.verificationRequired(itemID: id, url: url)))
                     } catch {
                         await send(.failed(error.localizedDescription))
                     }

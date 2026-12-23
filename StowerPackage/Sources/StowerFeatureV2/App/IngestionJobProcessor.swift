@@ -67,6 +67,10 @@ func processIngestionJobs(
                 throw error
             } catch is SaveCancelledError {
                 // Its article was deleted, which closed the job.
+            } catch is SiteVerificationRequiredError where job.kind == .url {
+                // Only the user can pass the check, so trying again here
+                // would get the same answer.
+                try? await repository.holdIngestionJobForVerification(job.id)
             } catch {
                 if isConnectivityFailure(error), job.attemptCount < IngestionJob.maximumAttempts {
                     unreachable.append((job.id, error.localizedDescription))

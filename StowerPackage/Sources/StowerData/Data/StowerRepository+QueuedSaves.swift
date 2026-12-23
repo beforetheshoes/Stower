@@ -37,7 +37,11 @@ extension StowerRepository {
     static func closeUnfinishedSaves(_ db: Database, itemID: UUID, now: Date) throws {
         guard let item = try SavedItemSyncTable.find(itemID).fetchOne(db) else { return }
         let keys = Set([item.sourceURL, item.canonicalURL].compactMap(normalizedURLKey))
-        let open: [String] = [IngestionJob.Status.queued.rawValue, IngestionJob.Status.processing.rawValue]
+        let open: [String] = [
+            IngestionJob.Status.queued.rawValue,
+            IngestionJob.Status.processing.rawValue,
+            IngestionJob.Status.needsVerification.rawValue,
+        ]
         let unfinished: [(UUID, String)] = try IngestionJobLocalTable
             .where { $0.kind.eq(IngestionJob.Kind.url.rawValue) }
             .where { $0.status.in(open) }

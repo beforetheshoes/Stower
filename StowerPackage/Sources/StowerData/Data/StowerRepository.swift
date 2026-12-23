@@ -91,6 +91,10 @@ public struct StowerRepository: Sendable {
     public var failIngestionJob: @Sendable (UUID, String, Date) async throws -> Void
     /// Returns interrupted jobs to the queue without charging an attempt.
     public var releaseIngestionJobs: @Sendable (Set<UUID>) async throws -> Void
+    /// Sets a save aside until the user passes the site's check.
+    public var holdIngestionJobForVerification: @Sendable (UUID) async throws -> Void
+    /// Drops one save the user no longer wants.
+    public var dismissIngestionJob: @Sendable (UUID, Date) async throws -> Void
     /// Deletes jobs processed before the given date; returns how many.
     public var pruneProcessedIngestionJobs: @Sendable (Date) async throws -> Int
     public var fetchFailedIngestionJobs: @Sendable () async throws -> [IngestionJob]
@@ -208,6 +212,8 @@ extension StowerRepository {
             completeIngestionJob: { _, _ in },
             failIngestionJob: { _, _, _ in },
             releaseIngestionJobs: { _ in },
+            holdIngestionJobForVerification: { _ in },
+            dismissIngestionJob: { _, _ in },
             pruneProcessedIngestionJobs: { _ in 0 },
             fetchFailedIngestionJobs: { [] },
             fetchPendingSaves: { [] },
@@ -367,6 +373,8 @@ extension StowerRepository {
             completeIngestionJob: _completeIngestionJob(database: database),
             failIngestionJob: _failIngestionJob(database: database),
             releaseIngestionJobs: _releaseIngestionJobs(database: database),
+            holdIngestionJobForVerification: _holdIngestionJobForVerification(database: database),
+            dismissIngestionJob: _dismissIngestionJob(database: database),
             pruneProcessedIngestionJobs: _pruneProcessedIngestionJobs(database: database),
             fetchFailedIngestionJobs: _fetchFailedIngestionJobs(database: database),
             fetchPendingSaves: _fetchPendingSaves(database: database),

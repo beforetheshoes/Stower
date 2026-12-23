@@ -116,7 +116,7 @@ public struct IngestionFeature {
                 let stillQueued = Set(pending.map(\.id))
                 state.readableTextRequests.formIntersection(stillQueued)
                 var requests = [(id: UUID, url: URL)]()
-                for save in pending where save.kind == .url {
+                for save in pending where save.kind == .url && !save.needsVerification {
                     guard !state.readableTextRequests.contains(save.id),
                           let url = URL(string: save.payload.trimmingCharacters(in: .whitespacesAndNewlines)),
                           ["http", "https"].contains(url.scheme?.lowercased() ?? "")

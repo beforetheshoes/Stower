@@ -36,6 +36,11 @@ extension StowerRepository {
             var uuid
             let item: SavedItem = try await database.write { db -> SavedItem in
                 let savedSince = try queuedSaveDate(db)
+                try closeHeldSaves(
+                    db,
+                    matching: [normalizedURLKey(result.sourceURL), normalizedURLKey(result.canonicalURL)],
+                    now: now
+                )
                 // The article's text may already be in the library, saved
                 // ahead of this capture so it could be read meanwhile. The
                 // capture finishes that row where it is: writing a fresh one
@@ -90,6 +95,11 @@ extension StowerRepository {
             try await database.write { db in
                 guard try SavedItemSyncTable.find(id).fetchOne(db) != nil else { return }
                 try updateCapturedMetadata(db, id: id, result: result, now: now)
+                try closeHeldSaves(
+                    db,
+                    matching: [normalizedURLKey(result.sourceURL), normalizedURLKey(result.canonicalURL)],
+                    now: now
+                )
                 if result.processingError == nil {
                     try settleFailedSaves(db: db, itemID: id, now: now)
                 }

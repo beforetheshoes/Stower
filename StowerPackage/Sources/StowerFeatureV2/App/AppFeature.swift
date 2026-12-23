@@ -17,6 +17,8 @@ public struct AppFeature {
         public var isFilterSheetPresented = false
         public var cachedAppearance: ReaderAppearanceSettings
         @Presents public var reader: ReaderFeature.State?
+        /// A site's check, shown for the user to pass.
+        @Presents public var siteVerification: SiteVerificationFeature.State?
         public var startupFinished = false
         public var startupErrorMessage: String?
         /// Set when the database could not be opened at launch. Startup is
@@ -180,6 +182,7 @@ public struct AppFeature {
         case library(LibraryFeature.Action)
         case settings(SettingsFeature.Action)
         case reader(PresentationAction<ReaderFeature.Action>)
+        case siteVerification(PresentationAction<SiteVerificationFeature.Action>)
     }
 
     @Dependency(\.cloudSyncClient)
@@ -266,6 +269,9 @@ public struct AppFeature {
         }
         .ifLet(\.$reader, action: \.reader) {
             ReaderFeature()
+        }
+        .ifLet(\.$siteVerification, action: \.siteVerification) {
+            SiteVerificationFeature()
         }
 
         Reduce { state, action in
@@ -714,7 +720,26 @@ public struct AppFeature {
                 state.library.openItemID = nil
                 return .none
 
-            case .library, .settings, .reader, .ingestion, .sync:
+            case .library(.verifySaveTapped(let save)):
+                guard let url = URL(string: save.payload.trimmingCharacters(in: .whitespacesAndNewlines))
+                else { return .none }
+                state.siteVerification = SiteVerificationFeature.State(url: url, target: .queuedSave(save.id))
+                return .none
+
+            case let .library(.verificationRequired(itemID, url)),
+                 let .reader(.presented(.delegate(.verificationRequired(itemID, url)))):
+                state.siteVerification = SiteVerificationFeature.State(url: url, target: .article(itemID))
+                return .none
+
+            case .siteVerification(.presented(.delegate(.saved(let item)))):
+                let wasRefresh = state.siteVerification?.target == .article(item.id)
+                state.siteVerification = nil
+                // Saving queued the upload of the offline copy.
+                let drain: EffectOf<Self> = .send(.ingestion(.drainRequested))
+                guard wasRefresh, state.reader?.itemID == item.id else { return drain }
+                return .merge(drain, .send(.reader(.presented(.retryFinished(item)))))
+
+            case .library, .settings, .reader, .ingestion, .sync, .siteVerification:
                 return .none
             }
         }

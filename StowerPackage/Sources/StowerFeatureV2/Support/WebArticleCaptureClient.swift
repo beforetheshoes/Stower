@@ -74,7 +74,7 @@ enum WebCaptureDOMProbe {
 }
 
 @MainActor
-private final class WebArticleCaptureSession {
+final class WebArticleCaptureSession {
     private let webView: WKWebView
     private let navigator = CaptureNavigationDelegate()
 
@@ -95,26 +95,55 @@ private final class WebArticleCaptureSession {
     /// largest variant of every image into the offline archive.
     private static let captureViewport = CGRect(x: 0, y: 0, width: 1024, height: 1366)
 
-    private init() {
+    private init(webView: WKWebView) {
+        self.webView = webView
+        webView.navigationDelegate = navigator
+    }
+
+    static func makeConfiguration(dataStore: WKWebsiteDataStore) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = dataStore
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.allowsAirPlayForMediaPlayback = false
-        self.webView = WKWebView(frame: Self.captureViewport, configuration: configuration)
-        self.webView.customUserAgent = "Mozilla/5.0 (Macintosh; Apple Silicon Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Stower/1"
-        self.webView.navigationDelegate = navigator
+        return configuration
     }
 
     static func capture(_ url: URL) async throws -> CapturedWebArticle {
-        let session = WebArticleCaptureSession()
-        return try await session.run(url)
+        // A site the user has been checked by knows this device from the
+        // cookies it set then, and from the browser it set them in.
+        let isVerified = VerifiedSites.contains(url)
+        let webView = WKWebView(
+            frame: captureViewport,
+            configuration: makeConfiguration(dataStore: isVerified ? VerifiedSites.dataStore : .nonPersistent())
+        )
+        if !isVerified {
+            webView.customUserAgent = "Mozilla/5.0 (Macintosh; Apple Silicon Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Stower/1"
+        }
+        return try await WebArticleCaptureSession(webView: webView).run(url)
+    }
+
+    /// Captures a page that is already open in `webView`, as it stands.
+    /// Loading it again could meet the check the user has just passed.
+    static func capture(openIn webView: WKWebView, sourceURL: URL) async throws -> CapturedWebArticle {
+        let session = WebArticleCaptureSession(webView: webView)
+        webView.frame = captureViewport
+        // The page chose its images for the window it was shown in. Setting
+        // the candidates again makes it choose for this one.
+        try await session.javascriptVoid("""
+            (() => {
+              for (const element of document.querySelectorAll('picture source[srcset], img[srcset]')) {
+                element.srcset = element.srcset;
+              }
+              return true;
+            })()
+            """)
+        return try await session.archive(sourceURL: sourceURL)
     }
 
     private func run(_ sourceURL: URL) async throws -> CapturedWebArticle {
         var warnings = [String]()
-        var completeness = WebCaptureCompleteness.complete
         var request = URLRequest(url: sourceURL)
         request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -124,9 +153,15 @@ private final class WebArticleCaptureSession {
         } catch CaptureNavigationError.timeout {
             let text = try? await javascriptString(WebCaptureDOMProbe.deliveredTextJavaScript)
             guard WebCaptureDOMProbe.containsUsableText(text) else { throw CaptureNavigationError.timeout }
-            completeness = .partial
             warnings.append("The page did not finish loading within 30 seconds; content that had rendered was saved.")
         }
+        return try await archive(sourceURL: sourceURL, loadWarnings: warnings)
+    }
+
+    /// Saves the page the web view has loaded.
+    private func archive(sourceURL: URL, loadWarnings: [String] = []) async throws -> CapturedWebArticle {
+        var warnings = loadWarnings
+        var completeness: WebCaptureCompleteness = loadWarnings.isEmpty ? .complete : .partial
 
         // Most pages have their text by now; one drawn by scripts has it
         // once the page stops changing.
@@ -543,15 +578,31 @@ private final class CaptureNavigationDelegate: NSObject, WKNavigationDelegate {
         }
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+        guard navigationResponse.isForMainFrame, SiteCheck.isCheck(navigationResponse.response) else { return .allow }
+        finish(.failure(SiteVerificationRequiredError()))
+        return .cancel
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
         finish(.success(()))
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) {
-        finish(.failure(CaptureNavigationError.navigationFailed(error)))
+        fail(error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: Error) {
+        fail(error)
+    }
+
+    private func fail(_ error: Error) {
+        // A load is cancelled when another replaces it. The one being waited
+        // for is the other one, and it reports for itself.
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
         finish(.failure(CaptureNavigationError.navigationFailed(error)))
     }
 
