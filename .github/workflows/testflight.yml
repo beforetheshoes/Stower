@@ -19,15 +19,24 @@ jobs:
   testflight:
     # Stower targets iOS 27 / macOS 27, so it needs the Xcode 27 SDK. Same runner label the
     # Blocks TestFlight workflow ships from.
-    runs-on: xcode-27
+    runs-on: stower-ship-9595ce06
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.3"
-          bundler-cache: true
+      # ruby/setup-ruby only works under /Users/runner, which this Mac does not have. Gems go
+      # in the job's temp directory, so the Mac's own Ruby is left as it was.
+      - name: Set up Ruby
+        run: |
+          set -euo pipefail
+          export GEM_HOME="$RUNNER_TEMP/gems" BUNDLE_PATH="$RUNNER_TEMP/bundle"
+          export PATH="$GEM_HOME/bin:$HOME/.rubies/ruby-3.3.1/bin:$PATH"
+          gem install bundler --version "$(tail -1 Gemfile.lock | tr -d ' ')" --no-document
+          BUNDLE_FROZEN=true bundle install --jobs 4
+          echo "GEM_HOME=$GEM_HOME" >> "$GITHUB_ENV"
+          echo "BUNDLE_PATH=$BUNDLE_PATH" >> "$GITHUB_ENV"
+          echo "$HOME/.rubies/ruby-3.3.1/bin" >> "$GITHUB_PATH"
+          echo "$GEM_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Install xcbeautify
         run: which xcbeautify || brew install xcbeautify
