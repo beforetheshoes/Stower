@@ -16,13 +16,23 @@ public struct PendingSave: Equatable, Identifiable, Sendable {
     public let payload: String
     /// True once capture has started; false while it waits its turn.
     public let isProcessing: Bool
+    /// True while the save waits for the user to pass the site's check.
+    public let needsVerification: Bool
     public let createdAt: Date
 
-    public init(id: UUID, kind: IngestionJob.Kind, payload: String, isProcessing: Bool, createdAt: Date) {
+    public init(
+        id: UUID,
+        kind: IngestionJob.Kind,
+        payload: String,
+        isProcessing: Bool,
+        createdAt: Date,
+        needsVerification: Bool = false
+    ) {
         self.id = id
         self.kind = kind
         self.payload = payload
         self.isProcessing = isProcessing
+        self.needsVerification = needsVerification
         self.createdAt = createdAt
     }
 
@@ -70,6 +80,7 @@ public struct PendingSavesRequest: FetchKeyRequest {
                     && $0.status.in([
                         IngestionJob.Status.queued.rawValue,
                         IngestionJob.Status.processing.rawValue,
+                        IngestionJob.Status.needsVerification.rawValue,
                     ])
             }
             .order { $0.createdAt.desc() }
@@ -82,7 +93,8 @@ public struct PendingSavesRequest: FetchKeyRequest {
                 kind: kind,
                 payload: payload,
                 isProcessing: status == IngestionJob.Status.processing.rawValue,
-                createdAt: createdAt
+                createdAt: createdAt,
+                needsVerification: status == IngestionJob.Status.needsVerification.rawValue
             )
         }
     }

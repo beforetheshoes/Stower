@@ -380,9 +380,31 @@ public struct LibraryScreen: View {
     /// first when the newest is on top, last otherwise.
     var pendingSaveRows: some View {
         ForEach(store.pendingSaves) { save in
-            LibraryPendingSaveRow(save: save)
+            pendingSaveRow(save)
                 .selectionDisabled()
                 .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private func pendingSaveRow(_ save: PendingSave) -> some View {
+        if save.needsVerification {
+            LibraryPendingSaveRow(save: save) { store.send(.verifySaveTapped(save)) }
+                .swipeActions(edge: .trailing) {
+                    Button("Remove", systemImage: "trash", role: .destructive) {
+                        store.send(.removePendingSave(save.id))
+                    }
+                }
+                .contextMenu {
+                    Button("Verify and Save") { store.send(.verifySaveTapped(save)) }
+                    if let url = URL(string: save.payload) {
+                        Button("Open Original URL") { openURL(url) }
+                        Button("Copy Original URL") { ClipboardSupport.copy(save.payload) }
+                    }
+                    Button("Remove", role: .destructive) { store.send(.removePendingSave(save.id)) }
+                }
+        } else {
+            LibraryPendingSaveRow(save: save)
         }
     }
 

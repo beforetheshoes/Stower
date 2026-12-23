@@ -405,6 +405,9 @@ public struct IngestionJob: Equatable, Identifiable, Sendable {
         case failed = "failed"
         case completed = "completed"
         case dismissed = "dismissed"
+        /// The site wants to check that a person is asking. Waits for the
+        /// user, who can pass the check in the app.
+        case needsVerification = "needsVerification"
     }
 
     public enum Kind: String, Codable, Sendable {

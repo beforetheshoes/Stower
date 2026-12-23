@@ -1,25 +1,46 @@
 import SwiftUI
 
-/// A save that is still being fetched, shown where the article will land.
+/// A save that is still being fetched, or waiting for the user to pass the
+/// site's check, shown where the article will land.
 struct LibraryPendingSaveRow: View {
     let save: PendingSave
+    var onVerify: () -> Void = {}
 
     @Environment(\.flexokiPalette)
     private var palette
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(palette.tx)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(status)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.tx2)
-                    .lineLimit(1)
+        if save.needsVerification {
+            VStack(alignment: .leading, spacing: 9) {
+                labels
+                    .accessibilityElement(children: .combine)
+                Button("Verify and Save", action: onVerify)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("verifyAndSaveButton")
             }
+            .padding(.vertical, 3)
+        } else {
+            progressRow
+        }
+    }
+
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(palette.tx)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(status)
+                .font(.subheadline)
+                .foregroundStyle(palette.tx2)
+                .lineLimit(save.needsVerification ? 2 : 1)
+        }
+    }
+
+    private var progressRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            labels
             ProgressView()
                 .controlSize(.small)
         }
@@ -44,14 +65,17 @@ struct LibraryPendingSaveRow: View {
     }
 
     private var status: String {
+        if save.needsVerification {
+            return "This site wants to check that you’re human."
+        }
         // An article's text is fetched as soon as it is queued, whether or
         // not the queue has reached it, so a URL is never just waiting.
         if save.kind == .url {
-            "Saving…"
+            return "Saving…"
         } else if !save.isProcessing {
-            "Waiting to import…"
+            return "Waiting to import…"
         } else {
-            "Importing…"
+            return "Importing…"
         }
     }
 }

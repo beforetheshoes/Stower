@@ -154,6 +154,12 @@ public struct LibraryFeature {
         case rowSelected(UUID?)
         case reprocessItem(UUID)
         case reprocessFinished(SavedItem)
+        /// A refresh met the site's check. The app reducer shows it.
+        case verificationRequired(UUID, URL)
+        /// The user chose to pass the check a save is waiting for. The app
+        /// reducer shows it.
+        case verifySaveTapped(PendingSave)
+        case removePendingSave(UUID)
         case sourceURLChanged(String)
         case saveURLTapped
         case saveExternalURL(URL)
@@ -245,6 +251,8 @@ public struct LibraryFeature {
     var cloudAssetClient
     @Dependency(\.continuousClock)
     var clock
+    @Dependency(\.date)
+    var date
     @Dependency(\.epubExportClient)
     var epubExportClient
 
@@ -926,6 +934,12 @@ public struct LibraryFeature {
                         await send(.reprocessFinished(refreshed.item))
                     } catch is CancellationError {
                         return
+                    } catch let error as SiteVerificationRequiredError {
+                        await reportingErrors { try await repository.updateLocalContentStatus(id, "failed", error.localizedDescription) }
+                        guard let source = try? await repository.loadItem(id)?.sourceURL,
+                              let url = URL(string: source)
+                        else { return }
+                        await send(.verificationRequired(id, url))
                     } catch {
                         await reportingErrors { try await repository.updateLocalContentStatus(id, "failed", error.localizedDescription) }
                         await send(.failed(error.localizedDescription))
@@ -937,7 +951,14 @@ public struct LibraryFeature {
                 state.errorMessage = error
                 return .none
 
-            case .reprocessFinished, .deleteFinished, .openItem:
+            case .removePendingSave(let id):
+                let repository = self.repository
+                let now = date.now
+                return .run { _ in
+                    await reportingErrors { try await repository.dismissIngestionJob(id, now) }
+                }
+
+            case .reprocessFinished, .deleteFinished, .openItem, .verificationRequired, .verifySaveTapped:
                 return .none
             }
         }

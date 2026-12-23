@@ -27,6 +27,10 @@ extension StowerRepository {
                         .fetchCount(db)
                     guard existing == 0 else { return }
                 }
+                if kind == .url {
+                    // Saving a link again tries it again.
+                    try closeHeldSaves(db, matching: [normalizedURLKey(savedURL(fromPayload: payload))], now: now)
+                }
                 try IngestionJobLocalTable
                     .insert {
                         IngestionJobLocalTable.Draft(

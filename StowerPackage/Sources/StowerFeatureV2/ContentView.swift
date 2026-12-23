@@ -241,6 +241,14 @@ public struct AppView: View {
             // reader focus removes the library from the hierarchy, and the
             // export command must still be able to present its save panel.
             .modifier(EPUBExportPresenter(store: store.scope(state: \.library, action: \.library)))
+            .sheet(item: $store.scope(\.$siteVerification, action: \.siteVerification)) { verificationStore in
+                NavigationStack {
+                    SiteVerificationScreen(store: verificationStore)
+                }
+                .tint(palette.primary)
+                .environment(\.flexokiPalette, palette)
+                .preferredColorScheme(palette.colorScheme)
+            }
             .sheet(isPresented: $store.isSettingsPresented.sending(\.settingsPresentationChanged)) {
                 NavigationStack {
                     SettingsScreen(store: store.scope(\.settings, action: \.settings))
