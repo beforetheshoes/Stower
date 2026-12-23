@@ -10,21 +10,65 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  # Lint needs no Xcode, so it runs on Linux and never waits for a Mac.
   lint:
     name: Lint
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: ghcr.io/realm/swiftlint:0.65.1
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install SwiftLint
-        run: brew install swiftlint
+      - uses: actions/checkout@v7
 
       - name: Lint
-        run: swiftlint lint --config .swiftlint.yml --strict --quiet
+        run: swiftlint lint --config .swiftlint.yml --strict --quiet --reporter github-actions-logging
 
-  # Stower requires the Xcode 27 SDK, which is not available on a
-  # GitHub-hosted runner yet. Builds and tests run locally or in Xcode Cloud
-  # until GitHub publishes an image that includes Xcode 27.
+  # Stower needs the iOS 27 and macOS 27 SDKs, which only the xcode-27 image has.
+  test:
+    name: Package tests
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show the toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: Build the tests
+        working-directory: StowerPackage
+        run: swift build --build-tests --force-resolved-versions
+
+      - name: Run the tests
+        working-directory: StowerPackage
+        run: swift test --skip-build --force-resolved-versions
+
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macOS, iOS]
+    steps:
+      - uses: actions/checkout@v7
+
+      # -skipMacroValidation is for a machine that has never opened the project, where
+      # nobody can approve the packages' macros.
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace Stower.xcworkspace \
+            -scheme Stower \
+            -destination 'generic/platform=${{ matrix.platform }}' \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions
+
+  # UI tests stay on a developer's Mac: a booted simulator overloads the current
+  # xcode-27 image (https://github.com/actions/runner-images/issues/15553).

@@ -34,7 +34,7 @@ xcodebuild build -workspace Stower.xcworkspace -scheme Stower -destination 'gene
 xcodebuild build -workspace Stower.xcworkspace -scheme Stower -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 ```
 
-OS 27 simulator tests use `platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0`. CI (`.github/workflows/ci.yml`) runs SwiftLint only: hosted runners do not have Xcode 27 yet, so builds and tests are run locally before a PR. Merges to `main` ship to TestFlight.
+OS 27 simulator tests use `platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0`. CI (`.github/workflows/ci.yml`) runs SwiftLint on Linux, and the package tests and the macOS and iOS builds on GitHub's `xcode-27` runners. UI tests are run locally before a PR. Merges to `main` ship to TestFlight.
 
 ## Key paths
 
