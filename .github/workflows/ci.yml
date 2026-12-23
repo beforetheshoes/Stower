@@ -27,12 +27,15 @@ jobs:
         run: swiftlint lint --config .swiftlint.yml --strict --quiet --reporter github-actions-logging
 
   # Stower needs the iOS 27 and macOS 27 SDKs, which only the xcode-27 image has.
-  test:
-    name: Package tests
+  # These machines are scarce, so the tests and both builds share one. The builds
+  # run even when an earlier step fails, so one run reports everything.
+  mac:
+    name: Tests and builds
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        id: checkout
 
       - name: Show the toolchain
         run: xcodebuild -version && swift --version
@@ -45,26 +48,29 @@ jobs:
         working-directory: StowerPackage
         run: swift test --skip-build --force-resolved-versions
 
-  build:
-    name: Build (${{ matrix.platform }})
-    runs-on: xcode-27
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macOS, iOS]
-    steps:
-      - uses: actions/checkout@v7
-
       # -skipMacroValidation is for a machine that has never opened the project, where
       # nobody can approve the packages' macros.
-      - name: Build
+      - name: Build for macOS
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           set -o pipefail
           xcodebuild build \
             -workspace Stower.xcworkspace \
             -scheme Stower \
-            -destination 'generic/platform=${{ matrix.platform }}' \
+            -destination 'generic/platform=macOS' \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Build for iOS
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace Stower.xcworkspace \
+            -scheme Stower \
+            -destination 'generic/platform=iOS' \
             -onlyUsePackageVersionsFromResolvedFile \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
