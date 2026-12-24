@@ -95,6 +95,8 @@ final class WebArticleCaptureSession {
     /// largest variant of every image into the offline archive.
     private static let captureViewport = CGRect(x: 0, y: 0, width: 1024, height: 1366)
 
+    private static let largeArchiveByteCount = 32 * 1_048_576
+
     private init(webView: WKWebView) {
         self.webView = webView
         webView.navigationDelegate = navigator
@@ -187,7 +189,8 @@ final class WebArticleCaptureSession {
 
         let finalURL = webView.url ?? sourceURL
         let readability = try await runMozillaReadability()
-        let originalArchive = try await createWebArchiveData()
+        let media = CaptureArchiveMedia()
+        let originalArchive = try await media.compacted(createWebArchive())
         guard let renderedHTML = try await javascriptString("document.documentElement.outerHTML") else {
             throw URLIngestionError.noExtractableContent
         }
@@ -222,9 +225,9 @@ final class WebArticleCaptureSession {
             completeness = .partial
             warnings.append("Some images had not finished loading when the page was saved.")
         }
-        let readerArchive = try await createWebArchiveData()
+        let readerArchive = try await media.compacted(createWebArchive())
         let captureID = UUID()
-        let artifact = try ArticleCapturePackage.stage(
+        let artifact = try await ArticleCapturePackage.stageFitting(
             captureID: captureID,
             sourceURL: finalURL,
             content: ArticleCapturePackage.Content(
@@ -236,6 +239,11 @@ final class WebArticleCaptureSession {
             completeness: completeness,
             warnings: warnings
         )
+        if artifact.warnings != warnings {
+            // Something had to be left out for the package to fit.
+            indexed.processingState = .partial
+            indexed.processingError = artifact.warnings.joined(separator: " ")
+        }
         indexed.webCapture = artifact
         return CapturedWebArticle(ingestion: indexed, artifact: artifact)
     }
@@ -521,6 +529,18 @@ final class WebArticleCaptureSession {
                 }
             }
         }
+    }
+
+    /// The page as a web archive, held in a file and not in memory: a page
+    /// with a few large animations comes to hundreds of megabytes.
+    private func createWebArchive() async throws -> Data {
+        let archive = try await CaptureArchiveMedia.mapped(createWebArchiveData())
+        if archive.count >= Self.largeArchiveByteCount {
+            // WebKit lets go of its own copies a moment after handing the
+            // archive over. Working on it before then would add to them.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        return archive
     }
 
     private func createWebArchiveData() async throws -> Data {

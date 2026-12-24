@@ -13,7 +13,7 @@ struct ArticleCaptureMetadata: Codable, Equatable, Sendable {
 }
 
 enum ArticleCapturePackage {
-    struct Content {
+    struct Content: Sendable {
         let readerArchive: Data
         let originalArchive: Data
         let document: ReaderDocument
@@ -32,18 +32,28 @@ enum ArticleCapturePackage {
     static let installedPackageFilename = "capture.zip"
     static let captureDirectoryName = "web-capture-v1"
 
+    static let originalTrimmedWarning = "This page was too large to save whole. Some large images are missing from Original View; Reader View has them all."
+    static let readerTrimmedWarning = "This article was too large to save whole. Its text is here, but some of its largest images are missing offline."
+
     static func stage(
         captureID: UUID,
         sourceURL: URL,
         content: Content,
         completeness: WebCaptureCompleteness,
-        warnings: [String]
+        warnings: [String],
+        byteLimit: Int = packageByteLimit
     ) throws -> WebCaptureArtifact {
         let fileManager = FileManager.default
         let stagingRoot = fileManager.temporaryDirectory
             .appendingPathComponent("StowerCapture-\(captureID.uuidString)", isDirectory: true)
         let packageDirectory = stagingRoot.appendingPathComponent("capture", isDirectory: true)
         let zipURL = stagingRoot.appendingPathComponent("capture.zip")
+        var isStaged = false
+        defer {
+            // Once zipped, the loose files are only a second copy. A package
+            // that failed leaves nothing at all.
+            try? fileManager.removeItem(at: isStaged ? packageDirectory : stagingRoot)
+        }
         try fileManager.createDirectory(at: packageDirectory, withIntermediateDirectories: true)
 
         let metadata = ArticleCaptureMetadata(
@@ -76,12 +86,19 @@ enum ArticleCapturePackage {
             to: packageDirectory.appendingPathComponent(plainTextFilename),
             options: .atomic
         )
-        try fileManager.zipItem(at: packageDirectory, to: zipURL, shouldKeepParent: false)
+        // Images barely shrink, but a page's text and scripts do.
+        try fileManager.zipItem(
+            at: packageDirectory,
+            to: zipURL,
+            shouldKeepParent: false,
+            compressionMethod: .deflate
+        )
 
         let data = try Data(contentsOf: zipURL, options: .mappedIfSafe)
-        guard data.count <= packageByteLimit else {
+        guard data.count <= byteLimit else {
             throw ArticleCapturePackageError.packageTooLarge(data.count)
         }
+        isStaged = true
         return WebCaptureArtifact(
             captureID: captureID,
             stagedPackageURL: zipURL,
@@ -90,6 +107,61 @@ enum ArticleCapturePackage {
             completeness: completeness,
             version: captureVersion,
             warnings: warnings
+        )
+    }
+
+    /// Stages a capture, giving up its largest images if it is over
+    /// `byteLimit` rather than failing and losing an article whose text is
+    /// already in hand.
+    @concurrent
+    static func stageFitting(
+        captureID: UUID,
+        sourceURL: URL,
+        content: Content,
+        completeness: WebCaptureCompleteness,
+        warnings: [String],
+        byteLimit: Int = packageByteLimit
+    ) async throws -> WebCaptureArtifact {
+        do {
+            return try stage(
+                captureID: captureID,
+                sourceURL: sourceURL,
+                content: content,
+                completeness: completeness,
+                warnings: warnings,
+                byteLimit: byteLimit
+            )
+        } catch let error as ArticleCapturePackageError {
+            guard case .packageTooLarge = error,
+                  let trimmed = try trimmed(content, to: byteLimit)
+            else { throw error }
+            return try stage(
+                captureID: captureID,
+                sourceURL: sourceURL,
+                content: trimmed.content,
+                completeness: .partial,
+                warnings: warnings + [trimmed.warning],
+                byteLimit: byteLimit
+            )
+        }
+    }
+
+    /// The reader's archive is the one that gets read, so it is trimmed only
+    /// as far as it must be, and the original page takes what room is left.
+    private static func trimmed(_ content: Content, to byteLimit: Int) throws -> (content: Content, warning: String)? {
+        let encodedDocument = WebArchiveTree.withoutInlineData(try JSONEncoder().encode(content.document))
+        let document = (try? JSONDecoder().decode(ReaderDocument.self, from: encodedDocument)) ?? content.document
+        // The package's own headers and manifest, and what a property list
+        // adds to its contents.
+        let overhead = 65_536
+        let room = byteLimit - overhead - encodedDocument.count * 2 - content.plainText.utf8.count
+        let originalText = WebArchiveTree.textByteCount(content.originalArchive)
+        guard let reader = WebArchiveTree.trimmed(content.readerArchive, to: room - originalText - overhead),
+              let original = WebArchiveTree.trimmed(content.originalArchive, to: room - reader.count)
+        else { return nil }
+        return (
+            Content(readerArchive: reader, originalArchive: original, document: document, plainText: content.plainText),
+            reader.count == content.readerArchive.count ? originalTrimmedWarning : readerTrimmedWarning
         )
     }
 

@@ -141,6 +141,43 @@ struct WebArticleCaptureIntegrationTests {
 
     @Test(.timeLimit(.minutes(2)))
     @MainActor
+    func largeAnimationsAreSavedAsVideoInBothArchives() async throws {
+        let gif = try GIFFixture.gif()
+        let server = try SlowImageServer(imageDelay: .zero, animation: gif)
+        let port = try await server.start()
+        defer { server.stop() }
+        let sourceURL = try #require(URL(string: "http://localhost:\(port)/animated"))
+
+        // The page is captured by itself, and as it stands in a view the
+        // user was looking at, which is what a refresh behind a check does.
+        let hidden = try await WebArticleCaptureClient.live.capture(sourceURL)
+        let visible = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
+        visible.load(URLRequest(url: sourceURL))
+        while visible.isLoading || visible.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let open = try await WebArticleCaptureSession.capture(openIn: visible, sourceURL: sourceURL)
+
+        for captured in [hidden, open] {
+            #expect(captured.ingestion.processingState == .ready)
+            #expect(captured.artifact.byteCount < gif.count / 2)
+            let itemID = UUID()
+            defer { AssetArchiver.deleteArchive(for: itemID) }
+            defer {
+                try? FileManager.default.removeItem(
+                    at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+                )
+            }
+            try ArticleCapturePackage.install(captured.artifact, for: itemID)
+            for original in [true, false] {
+                let archiveURL = try #require(ArticleCapturePackage.archiveURL(for: itemID, original: original))
+                let clips = try WebArchiveFixture.resources(in: Data(contentsOf: archiveURL))
+                    .filter { $0.url.hasSuffix("/clip.gif") }
+                #expect(clips.map(\.mimeType) == ["video/mp4"])
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
     func figureImagesSurviveWrappersReadabilityPenalises() async throws {
         // With no <article> to anchor on, the reader text comes from
         // Readability, which counts a class containing "media" against an
@@ -224,13 +261,17 @@ private final class SlowImageServer: Sendable {
     private let imageDelay: Duration
     private let queue = DispatchQueue(label: "SlowImageServer")
 
-    init(imageDelay: Duration) throws {
+    private let animation: Data
+
+    init(imageDelay: Duration, animation: Data = Data()) throws {
+        self.animation = animation
         self.listener = try NWListener(using: .tcp, on: .any)
         self.imageDelay = imageDelay
     }
 
     func start() async throws -> UInt16 {
         let imageDelay = self.imageDelay
+        let animation = self.animation
         let queue = self.queue
         listener.newConnectionHandler = { connection in
             connection.start(queue: queue)
@@ -245,6 +286,10 @@ private final class SlowImageServer: Sendable {
                     }
                 } else if path.hasSuffix(".png") {
                     Self.respond(on: connection, type: "image/png", body: Self.onePixelPNG)
+                } else if path.hasSuffix(".gif") {
+                    Self.respond(on: connection, type: "image/gif", body: animation)
+                } else if path.hasSuffix("/animated") {
+                    Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.animatedPage.utf8))
                 } else if path.hasSuffix("/essay") {
                     Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.essayPage.utf8))
                 } else if path.hasSuffix("/icons") {
@@ -297,6 +342,13 @@ private final class SlowImageServer: Sendable {
 
     private static let essayParagraph = """
         <p>The surveyor cut a mark into the wall, and from that mark every height in the country was measured, one careful line after another, across fields, rivers, and hills. It was slow work, done by hand, and it was done well enough to last.</p>
+        """
+
+    private static let animatedPage = """
+        <!doctype html><html><head><title>Animated fixture</title></head><body>
+        <article><h1>Animated fixture</h1>\(essayParagraph)
+        <figure><img src="clip.gif" alt="A clip" width="320" height="240"></figure>
+        \(essayParagraph)\(essayParagraph)</article></body></html>
         """
 
     private static let iconPage = """
