@@ -84,6 +84,10 @@ public struct ReaderWebView: View {
     let highlightedBlockIndex: Int?
     let restoreBlockIndex: Int?
     let scrollRequest: ReaderScrollRequest?
+    /// The article's sections, which an original page is searched for.
+    let contents: [ReaderContentsEntry]
+    /// Whether an original page needs its own scripts to show its content.
+    let runsPageScripts: Bool
     let onOpenInlineEmbed: ((String) -> Void)?
     let onContentTap: (() -> Void)?
 
@@ -106,6 +110,8 @@ public struct ReaderWebView: View {
         highlightedBlockIndex: Int? = nil,
         restoreBlockIndex: Int? = nil,
         scrollRequest: ReaderScrollRequest? = nil,
+        contents: [ReaderContentsEntry] = [],
+        runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
         onContentTap: (() -> Void)? = nil
     ) {
@@ -123,6 +129,8 @@ public struct ReaderWebView: View {
             highlightedBlockIndex: highlightedBlockIndex,
             restoreBlockIndex: restoreBlockIndex,
             scrollRequest: scrollRequest,
+            contents: contents,
+            runsPageScripts: runsPageScripts,
             onOpenInlineEmbed: onOpenInlineEmbed,
             onContentTap: onContentTap
         )
@@ -145,6 +153,8 @@ public struct ReaderWebView: View {
         highlightedBlockIndex: Int? = nil,
         restoreBlockIndex: Int? = nil,
         scrollRequest: ReaderScrollRequest? = nil,
+        contents: [ReaderContentsEntry] = [],
+        runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
         onContentTap: (() -> Void)? = nil
     ) {
@@ -161,6 +171,8 @@ public struct ReaderWebView: View {
         self.highlightedBlockIndex = highlightedBlockIndex
         self.restoreBlockIndex = restoreBlockIndex
         self.scrollRequest = scrollRequest
+        self.contents = contents
+        self.runsPageScripts = runsPageScripts
         self.onOpenInlineEmbed = onOpenInlineEmbed
         self.onContentTap = onContentTap
     }
@@ -227,7 +239,11 @@ public struct ReaderWebView: View {
         .onChange(of: scrollRequest) { _, request in
             guard let request, let page = session.page else { return }
             Task {
-                await ReaderWebPageFactory.jumpToBlock(request.blockIndex, on: page)
+                if isWebViewFormat {
+                    await ReaderOriginalPage.jump(to: request.blockIndex, in: contents, on: page)
+                } else {
+                    await ReaderWebPageFactory.jumpToBlock(request.blockIndex, on: page)
+                }
             }
         }
         .onDisappear {
@@ -256,6 +272,7 @@ public struct ReaderWebView: View {
         }
         if isWebViewFormat {
             await ReaderWebPageFactory.installHorizontalScrollLock(on: page)
+            await ReaderOriginalPage.installRuntime(on: page, isCapture: usesNativeCapture)
         }
         guard session.loadKey == loadKey, session.page === page else { return }
 
@@ -311,12 +328,13 @@ public struct ReaderWebView: View {
         guard Task.isCancelled == false, session.loadKey == loadKey else { return }
 
         // Made here so each branch below only has to load it.
-        func makePage() -> WebPage {
+        func makePage(runsPageScripts: Bool = true) -> WebPage {
             ReaderWebPageFactory.makePage(
                 openExternalURL: { [openURL] url in openURL(url) },
                 openInlineEmbed: { openEmbed($0) },
                 toggleChrome: { toggleChrome() },
-                reportProgress: { [session] report in session.reportProgress(report) }
+                reportProgress: { [session] report in session.reportProgress(report) },
+                runsPageScripts: runsPageScripts
             )
         }
 
@@ -327,7 +345,11 @@ public struct ReaderWebView: View {
             // original page can have frames and scripts, and stays with it.
             let unpacked = isWebViewFormat ? nil : await ReaderCaptureArchive.unpack(archiveData)
             guard Task.isCancelled == false, session.loadKey == loadKey else { return }
-            let newPage = makePage()
+            let newPage = makePage(runsPageScripts: isWebViewFormat ? runsPageScripts : true)
+            if isWebViewFormat {
+                await ReaderOriginalPage.keepOffline(newPage, showing: archiveData)
+                guard Task.isCancelled == false, session.loadKey == loadKey else { return }
+            }
             if let unpacked, let handler = ReaderPagePool.shared.captureHandler(for: newPage) {
                 handler.serve(unpacked.resources)
                 await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: baseURL), for: loadKey)

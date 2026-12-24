@@ -528,6 +528,8 @@ public struct ReaderScreen: View {
                     highlightedBlockIndex: store.speech.currentBlockIndex,
                     restoreBlockIndex: item.lastReadBlockIndex,
                     scrollRequest: store.scrollRequest,
+                    contents: store.contents,
+                    runsPageScripts: item.renderFormat == .webView,
                     onOpenInlineEmbed: { urlString in
                         store.send(.openInlineWebEmbed(urlString))
                     },
