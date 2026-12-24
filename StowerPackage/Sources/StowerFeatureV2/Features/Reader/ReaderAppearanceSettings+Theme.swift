@@ -282,7 +282,14 @@ extension ReaderAppearanceSettings {
         #stower-reader-document .stower-header .stower-deck { font-size: 1.1em; color: var(--stower-tx2); margin-bottom: 0.8em; }
         #stower-reader-document .stower-header .stower-meta { font-size: 0.8em; color: var(--stower-tx2); }
         .stower-caption { font-size: 0.85em; line-height: 1.45; opacity: 0.72; text-align: center; margin: 0.5em 0 1.6em; }
+        .stower-caption + .stower-caption, :has(.stower-caption) + .stower-caption { margin-top: -1.2em; }
+        .stower-credit { display: block; }
         pre code { padding: 0; }
+        /* A footnote number must not push its line away from the others. */
+        sup, sub { font-size: 0.72em; line-height: 0; }
+        .stower-embed-launcher { padding: 0.9em 1em; border: 1px solid var(--stower-ui); border-radius: 8px; }
+        table[class*=equation], [class*=equation] table { margin: 1em 0; }
+        [class*=equation] td, table[class*=equation] td { border: none; }
         img { max-width: 100% !important; height: auto !important; border-radius: 8px; }
         table { width: 100% !important; border-collapse: collapse; }
         td, th { border: 1px solid var(--stower-ui); padding: 6px 10px; color: var(--stower-tx); }

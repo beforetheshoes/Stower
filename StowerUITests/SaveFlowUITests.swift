@@ -74,6 +74,45 @@ final class SaveFlowUITests: XCTestCase {
     @MainActor
     func testArticleOpensWithItsTitleBelowTheToolbar() throws {
         let app = launchAtLibrary()
+        let article = try saveSelvage(in: app)
+        for _ in 0..<3 {
+            article.tap()
+            let title = app.webViews.firstMatch.staticTexts["Selvage"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 20), "The article opened without its title")
+            sleep(1)
+            let bar = app.navigationBars["Selvage"]
+            XCTAssertGreaterThanOrEqual(title.frame.minY, bar.frame.maxY)
+            // An iPad shows the library beside the article, with no way back.
+            if UIDevice.current.userInterfaceIdiom == .pad { return }
+            bar.buttons.firstMatch.tap()
+            XCTAssertTrue(article.waitForExistence(timeout: 5), "The library did not come back")
+        }
+    }
+
+    /// The note is further down the page the reader is already on, but its
+    /// address is on Wikipedia, and following it there left the app.
+    @MainActor
+    func testATappedFootnoteStaysInTheArticle() throws {
+        let app = launchAtLibrary()
+        try saveSelvage(in: app).tap()
+        let page = app.webViews.firstMatch
+        let title = page.staticTexts["Selvage"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "The article opened without its title")
+        let footnote = page.links.matching(NSPredicate(format: "label MATCHES %@", "\\[?1\\]?")).firstMatch
+        XCTAssertTrue(footnote.waitForExistence(timeout: 10), "The article has no footnote")
+        for _ in 0..<8 where !footnote.isHittable {
+            page.swipeUp(velocity: .slow)
+        }
+        let before = footnote.frame.minY
+        footnote.tap()
+        sleep(2)
+        XCTAssertEqual(app.state, .runningForeground, "The footnote opened another app")
+        XCTAssertTrue(app.navigationBars["Selvage"].exists, "The footnote left the article")
+        XCTAssertNotEqual(footnote.frame.minY, before, "The page did not move to the note")
+    }
+
+    @MainActor
+    private func saveSelvage(in app: XCUIApplication) throws -> XCUIElement {
         app.buttons["Add"].tap()
         app.buttons["Add URL…"].tap()
         let field = app.textFields.firstMatch
@@ -89,18 +128,7 @@ final class SaveFlowUITests: XCTestCase {
         XCTAssertTrue(pending.waitForNonExistence(timeout: 40), "The save was still waiting for its text")
         let article = app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", "Selvage")).firstMatch
         XCTAssertTrue(article.waitForExistence(timeout: 40), "The article was not saved")
-        for _ in 0..<3 {
-            article.tap()
-            let title = app.webViews.firstMatch.staticTexts["Selvage"].firstMatch
-            XCTAssertTrue(title.waitForExistence(timeout: 20), "The article opened without its title")
-            sleep(1)
-            let bar = app.navigationBars["Selvage"]
-            XCTAssertGreaterThanOrEqual(title.frame.minY, bar.frame.maxY)
-            // An iPad shows the library beside the article, with no way back.
-            if UIDevice.current.userInterfaceIdiom == .pad { return }
-            bar.buttons.firstMatch.tap()
-            XCTAssertTrue(article.waitForExistence(timeout: 5), "The library did not come back")
-        }
+        return article
     }
 
     private func save(_ screenshot: XCUIScreenshot, name: String) throws {

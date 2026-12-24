@@ -70,16 +70,16 @@ extension RenderedArticleExtractor {
 
     /// Marks the paragraphs of `article` that `document` calls captions.
     static func markCaptions(in article: Element, from document: Document) throws {
-        let texts = try document.select("[class*=caption]").array().compactMap { element -> String? in
+        let texts = try document.select("[class*=caption], [class*=caption] p, [class*=credit]").array().compactMap { element -> String? in
             let text = normalizedText(try element.text())
-            return text.isEmpty || text.count > 300 ? nil : text
+            return text.isEmpty || text.count > 600 ? nil : text
         }
         guard !texts.isEmpty else { return }
         let captions = Set(texts)
-        for element in try article.select("p, div").array()
+        for element in try article.select("p, div, span, b").array()
         where !element.hasAncestor(matching: ["figcaption"]) {
             guard captions.contains(normalizedText(try element.text())),
-                  try element.select("img, video, picture").isEmpty(),
+                  try element.select("img, video, picture, p, div").count <= (["p", "div"].contains(element.tagName()) ? 1 : 0),
                   try followsMedia(element)
             else { continue }
             if element.hasAncestor(matching: ["figure"]) {
@@ -182,13 +182,21 @@ extension RenderedArticleExtractor {
         return current
     }
 
+    private static let media = ["img", "video", "picture", "iframe"]
+
     /// Whether a picture or video comes directly before the element.
     private static func followsMedia(_ element: Element) throws -> Bool {
         var current = element
         for _ in 0..<4 {
-            if let previous = try current.previousElementSibling() {
-                return try ["img", "video", "picture"].contains(previous.tagName().lowercased())
-                    || !previous.select("img, video, picture").isEmpty()
+            var sibling = try current.previousElementSibling()
+            while let empty = sibling, try empty.text().isEmpty, !media.contains(empty.tagName()),
+                  try empty.select(media.joined(separator: ", ")).isEmpty() {
+                sibling = try empty.previousElementSibling()
+            }
+            if let previous = sibling {
+                return try previous.hasClass("stower-caption") || !previous.select(".stower-caption").isEmpty()
+                    || media.contains(previous.tagName().lowercased())
+                    || !previous.select(media.joined(separator: ", ")).isEmpty()
                     && previous.text().trimmingCharacters(in: .whitespaces).isEmpty
             }
             guard let parent = current.parent() else { return false }

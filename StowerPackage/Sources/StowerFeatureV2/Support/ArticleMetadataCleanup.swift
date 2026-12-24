@@ -31,6 +31,17 @@ enum ArticleMetadataCleanup {
         return title
     }
 
+    /// The site's name as its own page titles end, when that is also what
+    /// its address says: "Denim - Wikipedia" at en.wikipedia.org.
+    static func siteName(inTitle title: String, host: String?) -> String? {
+        guard let host, let separator = title.range(of: "\\s[|\\-–—·»•]\\s(?!.*\\s[|\\-–—·»•]\\s)", options: .regularExpression)
+        else { return nil }
+        let name = title[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let labels = host.split(separator: ".").dropLast().map { comparableHeadingText(String($0)) }
+        let comparable = comparableHeadingText(name).replacingOccurrences(of: " ", with: "")
+        return labels.contains { $0.replacingOccurrences(of: " ", with: "") == comparable } ? name : nil
+    }
+
     /// The names in a byline, or nil when it holds something else.
     static func byline(_ raw: String?) -> String? {
         guard var text = nonEmpty(raw) else { return nil }
@@ -46,7 +57,10 @@ enum ArticleMetadataCleanup {
         text = text.trimmingCharacters(in: edges)
         let isPlaceholder: Bool = ["author", "authors", "admin", "staff", "contributors"].contains(text.lowercased())
             || text.lowercased().hasPrefix("contributors to ")
-        guard text.count <= 120, !isPlaceholder,
+        // "divert-brew-diagonal" is what someone signs in with.
+        let isLogin: Bool = !text.contains(" ") && text == text.lowercased()
+            && text.contains { $0 == "-" || $0 == "_" }
+        guard text.count <= 120, !isPlaceholder, !isLogin,
               text.rangeOfCharacter(from: .letters) != nil,
               text.rangeOfCharacter(from: CharacterSet(charactersIn: "@:/0123456789")) == nil
         else { return nil }

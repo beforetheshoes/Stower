@@ -50,6 +50,20 @@ struct MozillaReadabilityResult: Codable, Equatable, Sendable {
 /// commas and link density), then reconciles the result with the original
 /// semantic article root so source order and nesting are not flattened.
 enum RenderedArticleExtractor {
+    private static func embedLabel(_ address: String) -> String {
+        let host = URL(string: address)?.host() ?? ""
+        if host.contains("youtube") || host == "youtu.be" {
+            return "Watch on YouTube"
+        }
+        if host.hasSuffix("vimeo.com") {
+            return "Watch on Vimeo"
+        }
+        if host.hasSuffix("spotify.com") {
+            return "Listen on Spotify"
+        }
+        return "Open embedded content"
+    }
+
     private static let removalSelector = [
         "nav", "footer", "aside[role=navigation]", "form", "button", "input", "select", "textarea",
         "[hidden]", "[aria-hidden=true]", "[inert]", "[role=navigation]", "[role=dialog]",
@@ -137,7 +151,6 @@ enum RenderedArticleExtractor {
     ) throws -> RenderedArticleExtraction {
         let document = try SwiftSoup.parse(renderedHTML, sourceURL.absoluteString)
         var metadata = try extractMetadata(document: document, sourceURL: sourceURL, readability: readability)
-        let isInteractive = try detectMeaningfulInteractivity(document)
         let root = try selectRoot(document, readability: readability, sourceURL: sourceURL)
         let article = root.copy() as! Element
         if root.ownerDocument() !== document {
@@ -145,9 +158,23 @@ enum RenderedArticleExtractor {
         }
         try markCaptions(in: article, from: document)
         try removeScreenReaderText(article)
+        try removeMarkedFurniture(article)
         try sanitize(article, sourceURL: sourceURL)
+        try settleVideos(article)
         try settleHeaders(article)
         metadata.title = try removeLeadingTitleHeading(article, title: metadata.title, siteName: metadata.siteName)
+        try removeFurniture(
+            article,
+            facts: HeaderFacts(
+                title: metadata.title,
+                author: metadata.author,
+                siteName: metadata.siteName,
+                hasDate: metadata.publishedRaw != nil
+            ),
+            sourceURL: sourceURL
+        )
+        try settleShapes(article)
+        try settleInternalLinks(article, sourceURL: sourceURL)
         try addBlockIndices(article)
 
         let articleText = try article.text().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -155,6 +182,7 @@ enum RenderedArticleExtractor {
         guard articleText.count >= 40 || hasSemanticMedia else {
             throw URLIngestionError.noExtractableContent
         }
+        let isInteractive = try detectMeaningfulInteractivity(document, article: article)
         let firstImage = try article.select("img[src]").array().first(where: couldBeHero)?.attr("abs:src")
 
         let title = metadata.title
@@ -238,10 +266,15 @@ enum RenderedArticleExtractor {
     ) throws -> Metadata {
         let jsonLD = try jsonLDMetadata(document)
         let articleHeading = nonEmpty(try? document.select("article h1,[itemprop~=articleBody] h1,main h1,h1").first()?.text())
-        let siteName = nonEmpty(readability?.siteName)
+        let host = sourceURL.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+        // A publisher in the page's data can be a company nobody has heard
+        // of: Wikipedia's is "Wikimedia Foundation, Inc."
+        let pageTitle = try document.title()
+        let siteName = meta(document, "meta[property=og:site_name]")
+            ?? ArticleMetadataCleanup.siteName(inTitle: pageTitle, host: host)
+            ?? nonEmpty(readability?.siteName)
             ?? jsonLD.siteName
-            ?? meta(document, "meta[property=og:site_name]")
-            ?? sourceURL.host
+            ?? host
         let rawTitle = nonEmpty(readability?.title)
             ?? jsonLD.title
             ?? meta(document, "meta[property=og:title]")
@@ -260,8 +293,10 @@ enum RenderedArticleExtractor {
             title: title,
             deck: ArticleMetadataCleanup.deck(readability?.excerpt)
                 ?? ArticleMetadataCleanup.deck(jsonLD.deck)
-                ?? nonEmpty(try? document.select("[class*=dek],[class*=deck],[class*=standfirst],[itemprop=description]").first()?.text())
-                ?? meta(document, "meta[property=og:description]"),
+                ?? ArticleMetadataCleanup.deck(
+                    try? document.select("[class*=dek],[class*=deck],[class*=standfirst],[itemprop=description]").first()?.text()
+                )
+                ?? ArticleMetadataCleanup.deck(meta(document, "meta[property=og:description]")),
             canonicalURL: nonEmpty(try? document.select("link[rel=canonical]").first()?.attr("abs:href"))
                 ?? meta(document, "meta[property=og:url]"),
             author: ArticleMetadataCleanup.byline(readability?.byline)
@@ -391,9 +426,11 @@ enum RenderedArticleExtractor {
             && comparableHeadingText(text) != comparableHeadingText(siteName ?? "")
         guard !text.isEmpty, isTitle || isHeadline else { return title }
         // Only at the top: a later heading that echoes the title is prose.
+        // A paper can have a notice above its title, but not a first section.
+        let paragraphs = try article.select("p, h1").array().prefix { $0 !== heading }.count
         let articleText = cleanText(try article.text())
         guard let range = articleText.range(of: text),
-              articleText.distance(from: articleText.startIndex, to: range.lowerBound) <= 120
+              articleText.distance(from: articleText.startIndex, to: range.lowerBound) <= (isTitle && paragraphs <= 1 ? 600 : 120)
         else { return title }
         try heading.remove()
         return isTitle ? title : text
@@ -470,6 +507,10 @@ enum RenderedArticleExtractor {
 
     private static func sanitize(_ root: Element, sourceURL: URL) throws {
         try removeFormDrivenWidgets(root)
+        // `name` is how older pages mark the place a link leads to.
+        for anchor in try root.select("a[name]:not([id])").array() {
+            try anchor.attr("id", anchor.attr("name"))
+        }
         try root.select(removalSelector).remove()
         try settleGraphicSizes(root)
         try root.select("script,style,link,meta,base,object,embed,canvas,noscript,template").remove()
@@ -484,7 +525,7 @@ enum RenderedArticleExtractor {
             if isSafeURL(url, allowDataImage: false) {
                 let link = Element(try Tag.valueOf("a"), sourceURL.absoluteString)
                 try link.attr("href", url)
-                try link.text("Open embedded content")
+                try link.text(embedLabel(url))
                 try launcher.appendChild(link)
             }
             try iframe.replaceWith(launcher)
@@ -773,7 +814,14 @@ enum RenderedArticleExtractor {
     /// ordinary essay, and practically every modern article carries an iframe
     /// somewhere. The structured reader already renders `.video` and `.embed`
     /// blocks natively, so those are representable and no longer count.
-    private static func detectMeaningfulInteractivity(_ document: Document) throws -> Bool {
+    ///
+    /// Nor does a long article with a chart in it: its words are what was
+    /// saved, and the page as it was is still one tap away.
+    private static func detectMeaningfulInteractivity(_ document: Document, article: Element) throws -> Bool {
+        let prose = try units(in: article).filter(\.isProse)
+        if prose.count >= 12, prose.reduce(0, { $0 + $1.text.count }) >= 3000 {
+            return false
+        }
         // Canvas and model-viewer have no structured equivalent at all.
         if !(try document.select("canvas,model-viewer").isEmpty()) {
             return true
