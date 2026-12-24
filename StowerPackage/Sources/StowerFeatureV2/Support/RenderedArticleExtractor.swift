@@ -136,13 +136,18 @@ enum RenderedArticleExtractor {
         readability: MozillaReadabilityResult? = nil
     ) throws -> RenderedArticleExtraction {
         let document = try SwiftSoup.parse(renderedHTML, sourceURL.absoluteString)
-        let metadata = try extractMetadata(document: document, sourceURL: sourceURL, readability: readability)
+        var metadata = try extractMetadata(document: document, sourceURL: sourceURL, readability: readability)
         let isInteractive = try detectMeaningfulInteractivity(document)
         let root = try selectRoot(document, readability: readability, sourceURL: sourceURL)
         let article = root.copy() as! Element
+        if root.ownerDocument() !== document {
+            try restoreHeadings(in: article, from: document)
+        }
+        try markCaptions(in: article, from: document)
+        try removeScreenReaderText(article)
         try sanitize(article, sourceURL: sourceURL)
         try settleHeaders(article)
-        try removeLeadingTitleHeading(article, title: metadata.title)
+        metadata.title = try removeLeadingTitleHeading(article, title: metadata.title, siteName: metadata.siteName)
         try addBlockIndices(article)
 
         let articleText = try article.text().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -208,12 +213,11 @@ enum RenderedArticleExtractor {
     /// standfirst get their first paragraph offered as one, and the reader
     /// then opened with the same paragraph twice.
     static func repeatsOpening(_ deck: String, of articleText: String) -> Bool {
-        func normalized(_ text: some StringProtocol) -> String {
-            text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
-        }
-        let opening = normalized(deck).prefix(80)
-        guard opening.count >= 20 else { return false }
-        return normalized(articleText.prefix(1200)).contains(opening)
+        // Compared without punctuation: metadata has straight quotes where
+        // the article has curly ones.
+        let opening = comparableHeadingText(deck).prefix(64)
+        guard opening.count >= 16 else { return false }
+        return comparableHeadingText(String(articleText.prefix(1200))).contains(opening)
     }
 
     private struct Metadata {
@@ -234,7 +238,11 @@ enum RenderedArticleExtractor {
     ) throws -> Metadata {
         let jsonLD = try jsonLDMetadata(document)
         let articleHeading = nonEmpty(try? document.select("article h1,[itemprop~=articleBody] h1,main h1,h1").first()?.text())
-        let title = nonEmpty(readability?.title)
+        let siteName = nonEmpty(readability?.siteName)
+            ?? jsonLD.siteName
+            ?? meta(document, "meta[property=og:site_name]")
+            ?? sourceURL.host
+        let rawTitle = nonEmpty(readability?.title)
             ?? jsonLD.title
             ?? meta(document, "meta[property=og:title]")
             ?? meta(document, "meta[name=twitter:title]")
@@ -242,28 +250,33 @@ enum RenderedArticleExtractor {
             ?? nonEmpty(try? document.title())
             ?? sourceURL.host
             ?? sourceURL.absoluteString
+        let title = ArticleMetadataCleanup.title(
+            rawTitle,
+            siteName: siteName,
+            host: sourceURL.host,
+            headings: try document.select("h1").array().map { try $0.text() }
+        )
         return Metadata(
             title: title,
-            deck: nonEmpty(readability?.excerpt)
-                ?? jsonLD.deck
+            deck: ArticleMetadataCleanup.deck(readability?.excerpt)
+                ?? ArticleMetadataCleanup.deck(jsonLD.deck)
                 ?? nonEmpty(try? document.select("[class*=dek],[class*=deck],[class*=standfirst],[itemprop=description]").first()?.text())
                 ?? meta(document, "meta[property=og:description]"),
             canonicalURL: nonEmpty(try? document.select("link[rel=canonical]").first()?.attr("abs:href"))
                 ?? meta(document, "meta[property=og:url]"),
-            author: nonEmpty(readability?.byline)
-                ?? jsonLD.author
-                ?? meta(document, "meta[name=author]")
-                ?? meta(document, "meta[property=article:author]")
-                ?? nonEmpty(try? document.select("[rel=author],[itemprop=author],[class*=byline]").first()?.text()),
+            author: ArticleMetadataCleanup.byline(readability?.byline)
+                ?? ArticleMetadataCleanup.byline(jsonLD.author)
+                ?? ArticleMetadataCleanup.byline(meta(document, "meta[name=author]"))
+                ?? ArticleMetadataCleanup.byline(meta(document, "meta[property=article:author]"))
+                ?? ArticleMetadataCleanup.byline(
+                    try? document.select("[rel=author],[itemprop=author],[class*=byline]").first()?.text()
+                ),
             publishedRaw: nonEmpty(readability?.publishedTime)
                 ?? jsonLD.published
                 ?? meta(document, "meta[property=article:published_time]")
                 ?? meta(document, "meta[name=date]")
                 ?? nonEmpty(try? document.select("time[datetime]").first()?.attr("datetime")),
-            siteName: nonEmpty(readability?.siteName)
-                ?? jsonLD.siteName
-                ?? meta(document, "meta[property=og:site_name]")
-                ?? sourceURL.host,
+            siteName: siteName,
             heroImageURL: jsonLD.image
                 ?? metaAbsolute(document, "meta[property=og:image]", sourceURL: sourceURL)
                 ?? metaAbsolute(document, "meta[name=twitter:image]", sourceURL: sourceURL),
@@ -365,17 +378,25 @@ enum RenderedArticleExtractor {
     /// reader document drops that heading (`removeLeadingTitleRepeat`); doing
     /// the same here also keeps the page's block numbers in step with the
     /// document's, which reading position and listening both rely on.
-    private static func removeLeadingTitleHeading(_ article: Element, title: String) throws {
-        let wanted = comparableHeadingText(title)
-        guard !wanted.isEmpty, let heading = try article.select("h1").first() else { return }
-        let text = try heading.text()
-        guard comparableHeadingText(text) == wanted else { return }
+    ///
+    /// Returns the title to print. A publisher often writes one headline for
+    /// search results and another for the page; the one on the page is the
+    /// one that was read, so it wins and is shown once.
+    private static func removeLeadingTitleHeading(_ article: Element, title: String, siteName: String?) throws -> String {
+        guard let heading = try article.select("h1").first() else { return title }
+        let text = cleanText(try heading.text())
+        let isTitle = comparableHeadingText(text) == comparableHeadingText(title)
+        let isHeadline = text.count <= 200
+            && text.split(separator: " ").count >= 4
+            && comparableHeadingText(text) != comparableHeadingText(siteName ?? "")
+        guard !text.isEmpty, isTitle || isHeadline else { return title }
         // Only at the top: a later heading that echoes the title is prose.
-        let articleText = try article.text()
+        let articleText = cleanText(try article.text())
         guard let range = articleText.range(of: text),
               articleText.distance(from: articleText.startIndex, to: range.lowerBound) <= 120
-        else { return }
+        else { return title }
         try heading.remove()
+        return isTitle ? title : text
     }
 
     /// Keeps the lead image and standfirst of the article's own `<header>`
@@ -433,7 +454,7 @@ enum RenderedArticleExtractor {
         return Double(words.intersection(haystackWords).count) / Double(words.count)
     }
 
-    private static func normalizedText(_ value: String) -> String {
+    static func normalizedText(_ value: String) -> String {
         value.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 

@@ -75,6 +75,10 @@ func parseDate(_ raw: String) -> Date? {
     if let value = iso.date(from: raw) {
         return value
     }
+    iso.formatOptions.insert(.withFractionalSeconds)
+    if let value = iso.date(from: raw) {
+        return value
+    }
 
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
