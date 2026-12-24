@@ -17,4 +17,35 @@ extension XCTestCase {
         }
         return app
     }
+
+    /// Shows every saved article. An iPhone keeps the lists in a filter
+    /// sheet; an iPad has them in the sidebar, which is closed in portrait.
+    @MainActor
+    func chooseLibraryList(in app: XCUIApplication) {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            let filters = app.buttons["Filters"]
+            XCTAssertTrue(filters.waitForExistence(timeout: 10), "Filters button not found")
+            filters.tap()
+            let library = app.buttons["Library"]
+            XCTAssertTrue(library.waitForExistence(timeout: 5), "Library list not found")
+            library.tap()
+            return
+        }
+        openSidebar(in: app)
+        let library = app.cells.containing(.staticText, identifier: "Library").firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: 5), "Library list not found")
+        library.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5), "The Library list did not open")
+        // The list's own toolbar has the button too, under the sidebar.
+        app.navigationBars["Stower"].buttons["Hide Sidebar"].tap()
+        XCTAssertTrue(app.buttons["Show Sidebar"].firstMatch.waitForExistence(timeout: 5), "The sidebar stayed open")
+    }
+
+    /// Opens the iPad's sidebar if it is closed.
+    @MainActor
+    func openSidebar(in app: XCUIApplication) {
+        let show = app.buttons["Show Sidebar"].firstMatch
+        if show.waitForExistence(timeout: 10) { show.tap() }
+        XCTAssertTrue(app.buttons["Hide Sidebar"].firstMatch.waitForExistence(timeout: 5), "The sidebar did not open")
+    }
 }

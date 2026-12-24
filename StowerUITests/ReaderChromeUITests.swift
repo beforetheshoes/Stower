@@ -10,14 +10,7 @@ final class ReaderChromeUITests: XCTestCase {
     @MainActor
     func testChromeToggleKeepsPageStill() throws {
         let app = launchAtLibrary()
-
-        let filters = app.buttons["Filters"]
-        XCTAssertTrue(filters.waitForExistence(timeout: 10), "Filters button not found")
-        filters.tap()
-
-        let library = app.buttons["Library"]
-        XCTAssertTrue(library.waitForExistence(timeout: 5), "Library list not found")
-        library.tap()
+        chooseLibraryList(in: app)
 
         let firstRow = app.cells.firstMatch
         XCTAssertTrue(firstRow.waitForExistence(timeout: 5), "No library rows")

@@ -155,6 +155,7 @@ enum RenderedArticleExtractor {
         let article = root.copy() as! Element
         if root.ownerDocument() !== document {
             try restoreHeadings(in: article, from: document)
+            try restoreFigures(in: article, from: document)
         }
         try markCaptions(in: article, from: document)
         try removeScreenReaderText(article)
@@ -306,7 +307,8 @@ enum RenderedArticleExtractor {
                 ?? ArticleMetadataCleanup.byline(
                     try? document.select("[rel=author],[itemprop=author],[class*=byline]").first()?.text()
                 ),
-            publishedRaw: nonEmpty(readability?.publishedTime)
+            publishedRaw: (isWiki(document) ? jsonLD.modified : nil)
+                ?? nonEmpty(readability?.publishedTime)
                 ?? jsonLD.published
                 ?? meta(document, "meta[property=article:published_time]")
                 ?? meta(document, "meta[name=date]")
@@ -325,8 +327,15 @@ enum RenderedArticleExtractor {
         var deck: String?
         var author: String?
         var published: String?
+        var modified: String?
         var siteName: String?
         var image: String?
+    }
+
+    /// A wiki gives the day a page was created, which can be decades before
+    /// any of what it says now was written.
+    private static func isWiki(_ document: Document) -> Bool {
+        meta(document, "meta[name=generator]")?.hasPrefix("MediaWiki") == true
     }
 
     private static func jsonLDMetadata(_ document: Document) throws -> JSONLDMetadata {
@@ -364,6 +373,7 @@ enum RenderedArticleExtractor {
                     deck: nonEmpty(object["description"] as? String),
                     author: nonEmpty(author),
                     published: nonEmpty(object["datePublished"] as? String),
+                    modified: nonEmpty(object["dateModified"] as? String),
                     siteName: (object["publisher"] as? [String: Any])?["name"] as? String,
                     image: image
                 )
@@ -398,12 +408,28 @@ enum RenderedArticleExtractor {
            let readabilityDocument = try? SwiftSoup.parseBodyFragment(content, sourceURL.absoluteString),
            let readabilityBody = readabilityDocument.body(),
            ((try? readabilityBody.text().count) ?? 0) >= 40 {
-            return readabilityBody
+            return try described(in: document, unlike: readabilityBody) ?? readabilityBody
         }
         let candidates = semantic.isEmpty ? fallback : semantic
         return candidates.max { ((try? score($0)) ?? -.infinity) < ((try? score($1)) ?? -.infinity) }
             ?? document.body()
             ?? document
+    }
+
+    /// The passage that opens with the page's description of itself, when
+    /// `readable` lacks those words and has less to read.
+    ///
+    /// Beside a post of a paragraph or two, Readability can take the box in
+    /// the margin for the article. A description that is the start of the
+    /// post says otherwise; one that is a summary above an article does not,
+    /// because the article has more to read.
+    private static func described(in document: Document, unlike readable: Element) throws -> Element? {
+        let description = meta(document, "meta[property=og:description]") ?? meta(document, "meta[name=description]") ?? ""
+        let opening = String(comparableHeadingText(description).prefix(64))
+        guard opening.count >= 40, try !comparableHeadingText(readable.text()).contains(opening) else { return nil }
+        let passage = try document.select("body p").array().first { try comparableHeadingText($0.text()).contains(opening) }?.parent()
+        guard let passage, passage.tagName() != "body", try proseLength(passage) > proseLength(readable) else { return nil }
+        return passage
     }
 
     /// Removes the article's own headline when it only repeats the title.
@@ -510,6 +536,10 @@ enum RenderedArticleExtractor {
         // `name` is how older pages mark the place a link leads to.
         for anchor in try root.select("a[name]:not([id])").array() {
             try anchor.attr("id", anchor.attr("name"))
+        }
+        for block in try root.select("[class*=post-header], [class*=entry-header], [class*=article-header]").array()
+        where try block.parent() != nil && !(block.select("h1").isEmpty()) {
+            try keepLeadPhoto(of: block)
         }
         try root.select(removalSelector).remove()
         try settleGraphicSizes(root)

@@ -80,6 +80,10 @@ extension RenderedArticleExtractor {
         return result
     }
 
+    static func proseLength(_ element: Element) throws -> Int {
+        try units(in: element).filter(\.isProse).reduce(0) { $0 + $1.text.count }
+    }
+
     private static func containsProse(_ element: Element, besides ignored: Element? = nil) throws -> Bool {
         guard try element.text().count >= 120 else { return false }
         return try units(in: element).contains { $0.isProse && $0.element !== ignored }
@@ -115,16 +119,29 @@ extension RenderedArticleExtractor {
 
     // MARK: - Marked as furniture
 
-    private static let furnitureClassParts = ["ugc", "mashsb", "next-prev", "post-navigation", "noprint", "hatnote", "shortdescription"]
+    private static let furnitureClassParts = [
+        "ugc", "mashsb", "next-prev", "post-navigation", "noprint", "hatnote", "shortdescription",
+        "page-metadata", "post-metadata", "article-metadata", "entry-metadata",
+    ]
 
     /// Whole passages asking for money or an address, which read as prose.
     private static let promotionClassParts = ["promo-", "-promo", "call-to-action", "after-content", "after-entry", "after-post"]
+
+    /// Lists a page's script fills in when they are opened. Saved, they are
+    /// a row of placeholders.
+    private static let unloadedClassParts = ["backlinks", "include-loading"]
 
     /// Removes what the page's own markup gives away. Runs before the
     /// article is sanitised, which takes the evidence with it.
     static func removeMarkedFurniture(_ article: Element) throws {
         try article.select("annotation, annotation-xml, .ltx_tag_item, #siteSub, iframe[src*=disqus.com]").remove()
+        try listAuthors(article)
         try moveAuthorNotes(article)
+        for player in try article.select("lite-youtube[videoid]").array() {
+            let frame = Element(try Tag.valueOf("iframe"), article.getBaseUri())
+            try frame.attr("src", "https://www.youtube.com/watch?v=" + player.attr("videoid"))
+            try player.replaceWith(frame)
+        }
         let length = try article.text().count
         for element in try article.select("[class]").array() where isAttached(element, to: article) {
             let names = try element.className().lowercased()
@@ -142,6 +159,8 @@ extension RenderedArticleExtractor {
                 try element.remove()
             } else if promotionClassParts.contains(where: names.contains), try element.text().count < length / 2 {
                 try element.remove()
+            } else if unloadedClassParts.contains(where: names.contains), try element.text().count < length / 2 {
+                try removeWithHeading(element, in: article)
             }
         }
         for link in try article.select("a[href^=#]").array()
@@ -156,19 +175,76 @@ extension RenderedArticleExtractor {
         }
     }
 
+    /// Removes an element, and the section it leaves with only a heading.
+    private static func removeWithHeading(_ element: Element, in article: Element) throws {
+        var parent = element.parent()
+        try element.remove()
+        while let section = parent, section !== article, try units(in: section).allSatisfy(\.isHeading) {
+            parent = section.parent()
+            try section.remove()
+        }
+    }
+
+    /// Gives each author of a paper a line. The names, places and addresses
+    /// are set apart by the paper's own styles, and without them ran into
+    /// one another.
+    private static func listAuthors(_ article: Element) throws {
+        for authors in try article.select(".ltx_authors").array() {
+            let creators = try authors.select(".ltx_creator").array()
+            guard creators.count > 1, try creators.allSatisfy({ try $0.select(".ltx_personname").count == 1 }) else { continue }
+            var lines = [String]()
+            for creator in creators {
+                // A short note is about this author; a long one is about
+                // the paper, and goes below.
+                var remarks = [String]()
+                for note in try creator.select(".ltx_note").array() {
+                    let text = try authorNote(note.select(".ltx_note_content").first())
+                    if (4...80).contains(text.count) {
+                        remarks.append(text.hasSuffix(".") ? String(text.dropLast()) : text)
+                    } else if text.count > 80 {
+                        _ = try authors.after(paragraph(text, in: article))
+                    }
+                    try note.remove()
+                }
+                try creator.select(".ltx_contact_name").remove()
+                let parts = try creator
+                    .select(".ltx_personname, .ltx_contact")
+                    .array()
+                    .map { cleanText(try $0.text()) }
+                    .filter { !$0.isEmpty }
+                lines.append(parts.joined(separator: ", ") + (remarks.isEmpty ? "" : " (\(remarks.joined(separator: "; ")))"))
+            }
+            authors.empty()
+            let list = try authors.appendElement("p")
+            for (index, line) in lines.enumerated() {
+                if index > 0 { _ = try list.appendElement("br") }
+                _ = try list.appendText(line)
+            }
+        }
+    }
+
+    private static func paragraph(_ text: String, in article: Element) throws -> Element {
+        try Element(try Tag.valueOf("p"), article.getBaseUri()).text(text)
+    }
+
+    /// What a note says, without its mark. Empty where the note is only a
+    /// mark for one written out elsewhere.
+    private static func authorNote(_ content: Element?) throws -> String {
+        guard let content else { return "" }
+        let text = cleanText(try content.text())
+            .replacingOccurrences(of: "^[†‡*∗\\d\\s]*(thanks: )?", with: "", options: .regularExpression)
+        return text.hasPrefix("footnotemark") ? "" : text
+    }
+
     /// A paper's note on its authors is set in the margin. In the reader it
     /// fell between two of their names.
     private static func moveAuthorNotes(_ article: Element) throws {
         for authors in try article.select(".ltx_authors").array() {
             for note in try authors.select(".ltx_note_outer").array().reversed() {
-                let text = cleanText(try (note.select(".ltx_note_content").first() ?? note).text())
-                    .replacingOccurrences(of: "^[†‡*∗\\d\\s]*(thanks: )?", with: "", options: .regularExpression)
+                let text = try authorNote(note.select(".ltx_note_content").first() ?? note)
                 try note.remove()
-                // The mark alone, where the note is written out elsewhere.
-                guard text.count > 3, !text.hasPrefix("footnotemark") else { continue }
-                let paragraph = Element(try Tag.valueOf("p"), article.getBaseUri())
-                try paragraph.text(text)
-                try authors.after(paragraph)
+                guard text.count > 3 else { continue }
+                _ = try authors.after(paragraph(text, in: article))
             }
         }
     }
@@ -206,6 +282,7 @@ extension RenderedArticleExtractor {
     ]
     private static let pitch = [
         "^follow (topics|authors)\\b",
+        "\\baccept money for (coverage|interviews)\\b.*\\bsuch an offer or request\\b",
         "\\bsign up (to receive|for|to get) (our|the|a|his|her|their)\\b.{0,60}\\b(newsletter|stories|email|inbox|briefing)",
     ]
     /// Never the name of a section.
@@ -274,7 +351,7 @@ extension RenderedArticleExtractor {
     }
 
     /// Whether a link goes to a different page of the same site.
-    private static func leadsElsewhere(_ link: Element, on sourceURL: URL) throws -> Bool {
+    static func leadsElsewhere(_ link: Element, on sourceURL: URL) throws -> Bool {
         let address = try link.attr("abs:href")
         guard let url = URL(string: address.isEmpty ? try link.attr("href") : address, relativeTo: sourceURL)?.absoluteURL
         else { return false }
@@ -351,9 +428,12 @@ extension RenderedArticleExtractor {
                 }
                 if isSmall { try unit.element.remove() }
             } else if !unit.isList, unit.text.count <= 160, !unit.element.hasAncestor(matching: ["li"]) {
+                let links = try unit.element.select("a[href]").array()
+                let isTopics = try links.count >= 3 && unlinkedLetters(unit.element) == 0
+                    && links.allSatisfy { try $0.text().count <= 40 && leadsElsewhere($0, on: sourceURL) }
                 let isSectionName = try unit.linkShare >= 0.9 && unit.tag != "p" && unit.text.count <= 40
                     && leadsElsewhere(unit.element.tagName() == "a" ? unit.element : unit.element.select("a").first() ?? unit.element, on: sourceURL)
-                if isSectionName || repeats(unit.text, facts) {
+                if isTopics || isSectionName || repeats(unit.text, facts) {
                     try unit.element.remove()
                 }
             }

@@ -150,6 +150,7 @@ extension RenderedArticleExtractor {
     /// footnote opened a browser.
     static func settleInternalLinks(_ article: Element, sourceURL: URL) throws {
         let page = address(sourceURL)
+        try removeStaleContents(article, page: page)
         for link in try article.select("a[href*=#]").array() {
             guard let url = URL(string: try link.attr("href")), let fragment = url.fragment(percentEncoded: false),
                   !fragment.isEmpty, address(url) == page,
@@ -157,6 +158,31 @@ extension RenderedArticleExtractor {
             try link.attr("href", "#" + (url.fragment ?? fragment))
             try link.removeAttr("target")
             try link.removeAttr("rel")
+        }
+    }
+
+    /// Takes out of a table of contents the parts that are not in the
+    /// article, as long as the list leads to some that are.
+    private static func removeStaleContents(_ article: Element, page: String) throws {
+        func target(_ item: Element) throws -> String? {
+            let links = item.children().array().filter { $0.tagName() == "a" }
+            guard links.count == 1, let link = links.first, cleanText(item.ownText()).isEmpty,
+                  let url = URL(string: try link.attr("href")), address(url) == page,
+                  let fragment = url.fragment(percentEncoded: false), !fragment.isEmpty else { return nil }
+            return fragment
+        }
+        for list in try article.select("ul, ol").array()
+        where !list.hasAncestor(matching: ["li"]) {
+            let items = try list.select("li").array().compactMap { item in try target(item).map { (item, $0) } }
+            guard try items.contains(where: { try article.getElementById($0.1) != nil }) else { continue }
+            for (item, fragment) in items.reversed()
+            where try article.getElementById(fragment) == nil && item.select("li").count == 1 {
+                let parent = item.parent()
+                try item.remove()
+                if let parent, parent !== list, parent.children().isEmpty() {
+                    try parent.remove()
+                }
+            }
         }
     }
 

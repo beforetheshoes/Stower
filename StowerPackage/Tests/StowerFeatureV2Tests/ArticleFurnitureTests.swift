@@ -51,6 +51,81 @@ struct ArticleFurnitureTests {
     }
 
     @Test
+    func aPagesNotesAboutItselfAreLeftOut() throws {
+        let article = try article("""
+            <div><div class="link-tags"><p><a href="/doc/a">nootropic</a>, <a href="/doc/b">psychedelics</a>, \
+            <a href="/doc/c">spaced repetition</a></p></div><p>What this essay is about.</p>\
+            <div class="page-metadata-fields"><span>2009-2019</span> <em>finished</em> <a href="#backlinks">backlinks</a></div></div>
+            """ + first + last)
+        #expect(try article.text().hasPrefix("What this essay is about. The first paragraph"))
+    }
+
+    @Test
+    func theDetailsOfARecipeAreNotThePagesNotes() throws {
+        let details = "<div class='recipe-metadata'><p>Serves 4 to 6</p></div>"
+        #expect(try text(details + first + last).hasPrefix("Serves 4 to 6"))
+    }
+
+    /// A wiki's page was first saved by somebody else, years ago. What was
+    /// read is the last edit.
+    @Test
+    func aWikiPageIsDatedByItsLastEdit() throws {
+        func date(_ generator: String) throws -> String? {
+            let extraction = try RenderedArticleExtractor.extract(
+                renderedHTML: """
+                    <html><head>\(generator)<title>Denim</title><script type="application/ld+json">{"@type":"Article","name":"Denim",\
+                    "datePublished":"2002-07-30T07:22:46Z","dateModified":"2026-11-28T01:26:44Z"}</script></head>\
+                    <body><article>\(first + last)</article></body></html>
+                    """,
+                sourceURL: sourceURL,
+                readability: MozillaReadabilityResult(title: "Denim", publishedTime: "2002-07-30T07:22:46Z")
+            )
+            return extraction.publishedAt?.formatted(.iso8601.year().month().day())
+        }
+        #expect(try date("<meta name='generator' content='MediaWiki 1.47.0-wmf.4'>") == "2026-11-28")
+        #expect(try date("") == "2002-07-30")
+    }
+
+    /// Readability can settle on the box beside a short post. The page's own
+    /// description says which words are the post.
+    @Test
+    func aShortPostIsNotMistakenForTheBoxBesideIt() throws {
+        let box = "<div class='metabox'><p>Part of series <a href='/s'>Advent 2026</a></p><ol>"
+            + (19...23).map { "<li><a href='/\($0)'>A long title for another day in the series, day \($0)</a> - Dec. \($0), 2026</li>" }.joined()
+            + "</ol><p>Monthly briefing</p><p>Sponsor me for $10 a month and get a digest, with a great many commas, one, two, three, four.</p></div>"
+        let post = "<div class='entry'><div><p>Alex added <a href='/o'>telemetry support</a> to it earlier this year, and in today's video he uses it "
+            + "to track down a slow query, then corrects it with indexes.</p><p>It features a plugin:</p><ul><li>a viewer for traces</li></ul>"
+            + "<p><lite-youtube videoid='37mhB09h6E4'><button>Play</button></lite-youtube></p></div><div>Posted 22nd December 2026</div></div>"
+        let extraction = try RenderedArticleExtractor.extract(
+            renderedHTML: """
+                <html><head><title>Day 22</title><meta property="og:description" content="Alex added telemetry support to it earlier this \
+                year, and in today's video he uses it to track down a slow …"></head><body><div>\(post)\(box)</div></body></html>
+                """,
+            sourceURL: sourceURL,
+            readability: MozillaReadabilityResult(title: "Day 22", content: box, textContent: try SwiftSoup.parse(box).text())
+        )
+        let article = try #require(try SwiftSoup.parse(extraction.readerHTML).select("#stower-reader-article").first())
+        #expect(try article.text().hasPrefix("Alex added telemetry support"))
+        #expect(try article.text().hasSuffix("a viewer for traces Watch on YouTube"))
+    }
+
+    /// The description is often a summary shown above the article, which is
+    /// not a reason to prefer it to the article.
+    @Test
+    func aStandfirstIsNotMistakenForTheArticle() throws {
+        let standfirst = "What the story is about, told in a sentence that is long enough to be the page's own description of it."
+        let body = "<div>\(first)\(last)</div>"
+        let extraction = try RenderedArticleExtractor.extract(
+            renderedHTML: "<html><head><meta property='og:description' content='\(standfirst.replacingOccurrences(of: "'", with: "’"))'></head>"
+                + "<body><div><p>\(standfirst)</p></div>\(body)</body></html>",
+            sourceURL: sourceURL,
+            readability: MozillaReadabilityResult(title: "A story", content: body, textContent: try SwiftSoup.parse(body).text())
+        )
+        #expect(extraction.plainText.hasPrefix("The first paragraph"))
+        #expect(extraction.plainText.hasSuffix("should follow."))
+    }
+
+    @Test
     func anOpeningThatOnlyMentionsTheAuthorStays() throws {
         let opening = "<p>Ada Byron was late.</p><p>December 1843 was cold.</p>"
         #expect(try text(opening + first + last).hasPrefix("Ada Byron was late. December 1843 was cold."))
@@ -135,6 +210,21 @@ struct ArticleFurnitureTests {
             + "<div>Ada Byron is a reporter covering hardware, embedded systems, and self-hosted infrastructure at Example.</div></div>",
     ])
     func whatFollowsTheArticleIsLeftOut(tail: String) throws {
+        try expectLeftOut(tail)
+    }
+
+    @Test(arguments: [
+        "<div class='notice'><svg width='85' height='5'></svg><p><strong>The Example does not offer or accept money for coverage or "
+            + "interviews.</strong><br>Anyone who makes such an offer or request is not an Example employee and does not represent it.</p></div>",
+        "<section><h1>Backlinks</h1><div><ul class='aux backlinks-list'><li><p><a href='/a'>Another essay</a> (context):</p><blockquote>"
+            + "<a class='include-loading' href='/a'>[backlink context]</a></blockquote></li></ul></div></section>",
+        "<section><h1>Bibliography</h1><a class='include-loading' href='/b'>[Bibliography of links used in page]</a></section>",
+    ])
+    func noticesAndEmptyListsOfReferencesAreLeftOut(tail: String) throws {
+        try expectLeftOut(tail)
+    }
+
+    private func expectLeftOut(_ tail: String) throws {
         let article = try article(first + last + tail)
         #expect(try article.text().hasSuffix("should follow."))
         #expect(try article.select("img").isEmpty())
@@ -281,6 +371,25 @@ struct ArticleFurnitureTests {
     }
 
     @Test
+    func eachAuthorOfAPaperHasALine() throws {
+        func author(_ name: String, place: String, email: String, note: String = "") -> String {
+            """
+            <span class="ltx_creator ltx_role_author"><span class="ltx_personname">\(name)<span class="ltx_note ltx_role_footnotemark">\
+            <sup class="ltx_note_mark">1</sup><span class="ltx_note_outer">1footnotemark: 1</span></span> </span>\(note)<span class="ltx_author_notes">\
+            <span class="ltx_contact ltx_role_affiliation"><span class="ltx_contact_name">Affiliation: </span>\(place) </span>\
+            <span class="ltx_contact ltx_role_email"><span class="ltx_contact_name">Email: </span><a href="mailto:">\(email)</a></span></span></span>
+            """
+        }
+        let note = "<span class='ltx_note ltx_role_thanks'><sup>†</sup><span class='ltx_note_outer'><span class='ltx_note_content'>"
+            + "<sup>†</sup>thanks: Work done while at Example.</span></span></span>"
+        let article = try article("<div class='ltx_authors'>" + author("Ada Byron", place: "Example Lab", email: "ada@example.com")
+            + author("Charles Babbage", place: "Engine Works", email: "cb@example.com", note: note) + "</div>" + first + last)
+        let lines = try #require(try article.select(".ltx_authors p").first()).html().components(separatedBy: "<br")
+        #expect(try lines.map { try SwiftSoup.parseBodyFragment($0.replacingOccurrences(of: "^ ?/?>", with: "", options: .regularExpression)).text() }
+            == ["Ada Byron, Example Lab, ada@example.com", "Charles Babbage, Engine Works, cb@example.com (Work done while at Example)"])
+    }
+
+    @Test
     func anEmbedSaysWhereItGoes() throws {
         let embeds = ["https://www.youtube.com/embed/x", "https://open.spotify.com/embed/playlist/y", "https://example.org/z"]
         let article = try article(first + embeds.map { "<iframe src='\($0)'></iframe>" }.joined() + last)
@@ -288,7 +397,59 @@ struct ArticleFurnitureTests {
             == ["Watch on YouTube", "Listen on Spotify", "Open embedded content"])
     }
 
+    // MARK: - Pictures
+
+    /// Readability judges a picture by the names on its wrappers, and can
+    /// leave out every photo and diagram of an article.
+    @Test
+    func picturesReadabilityLeftOutComeBack() throws {
+        func figure(_ name: String, caption: String = "", around: (String) -> String = { $0 }) -> String {
+            "<figure><div>" + around("<img src='https://example.com/\(name).jpg' width='1200' height='800'>") + "</div>\(caption)</figure>"
+        }
+        let second = first.replacingOccurrences(of: "first", with: "second")
+        let diagram = "<aside><figure><img src='https://example.com/switch.webp' width='954' height='1276'>"
+            + "<img src='https://example.com/switch-Mobile.webp' width='1113' height='531'></figure></aside>"
+        let card = figure("card") { "<a href='https://www.example.com/other'>\($0)</a>" }
+        let extraction = try RenderedArticleExtractor.extract(
+            renderedHTML: "<html><head>\(head)</head><body><nav>\(figure("logo"))</nav><h1>A story</h1>"
+                + figure("lead", caption: "<figcaption>The lead.</figcaption>") + "<p>A standfirst that Readability also left out of it.</p>"
+                + "<div>\(first)\(diagram)\(second)\(card)\(figure("photo"))\(figure("kept"))\(last)</div>\(figure("next-story"))</body></html>",
+            sourceURL: sourceURL,
+            readability: MozillaReadabilityResult(title: "A story", content: "<div>\(first)\(second)\(figure("kept"))\(last)</div>")
+        )
+        let article = try #require(try SwiftSoup.parse(extraction.readerHTML).select("#stower-reader-article").first())
+        let pictures = try article.select("img").array().map { try $0.attr("src").replacingOccurrences(of: "https://example.com/", with: "") }
+        #expect(pictures == ["lead.jpg", "switch.webp", "photo.jpg", "kept.jpg"])
+        #expect(try article.select("figcaption").text() == "The lead.")
+        #expect(try article.select("p, figure").array().map { $0.tagName() } == ["figure", "p", "figure", "p", "figure", "figure", "p"])
+    }
+
+    /// The title, byline and date above an article are the reader's own to
+    /// draw, but the photo among them is not.
+    @Test(arguments: ["header", "div"])
+    func aLeadPhotoInTheHeadingBlockIsKept(tag: String) throws {
+        let block = """
+            <\(tag) class="article-header"><h1>A story</h1><div><img src="https://example.com/ada-profile.jpg" class="avatar"><p>By Ada Byron</p></div>\
+            <div class="author-bio-box"><div><picture><img src="https://example.com/ada.jpg"></picture></div></div>\
+            <div id="bylines_1-0"><div><img src="https://example.com/ada-2.jpg" width="200" height="200"></div></div>\
+            <figure><img src="https://example.com/lead.jpg" width="1600" height="900"><figcaption>The lead.</figcaption></figure></\(tag)>
+            """
+        let article = try article(block + first + last)
+        #expect(try article.select("img").array().map { try $0.attr("src") } == ["https://example.com/lead.jpg"])
+        #expect(try article.select("figure figcaption").text() == "The lead.")
+        #expect(try article.select("h1").isEmpty())
+        #expect(try article.text().hasPrefix("The lead. The first paragraph"))
+    }
+
     // MARK: - Links within the article
+
+    @Test
+    func contentsDoNotListWhatIsNotThere() throws {
+        let contents = "<ul><li><a href='#one'>One</a><ul><li><a href='#gone'>Gone</a></li></ul></li><li><a href='#backlinks'>Backlinks</a></li></ul>"
+        let article = try article(contents + "<h2 id='one'>One</h2>" + first + last)
+        #expect(try article.select("li").array().map { try $0.text() } == ["One"])
+        #expect(try article.select("ul").count == 1)
+    }
 
     @Test
     func linksToAnotherPartOfTheArticleStayInIt() throws {

@@ -1,19 +1,43 @@
+import UIKit
 import XCTest
 
-/// Settings can be reached from the library toolbar and from inside the
-/// filter sheet. The second replaces one sheet with another, which is the
-/// kind of hand-off SwiftUI drops when it is done in the wrong order.
+/// Settings can be reached two ways on each device. An iPhone has it in the
+/// library toolbar and inside the filter sheet; the second replaces one sheet
+/// with another, which is the kind of hand-off SwiftUI drops when it is done
+/// in the wrong order. An iPad has it in the sidebar and on Command-comma.
 final class SettingsEntryUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = true
     }
 
     @MainActor
-    func testSettingsOpensFromTheToolbarAndFromTheFilterSheet() throws {
+    func testSettingsOpensFromBothOfItsPlaces() throws {
         let app = launchAtLibrary()
-
         let settingsBar = app.navigationBars["Settings"]
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            try openSettingsFromTheSidebarAndTheKeyboard(in: app, settingsBar: settingsBar)
+        } else {
+            try openSettingsFromTheToolbarAndTheFilterSheet(in: app, settingsBar: settingsBar)
+        }
+    }
 
+    @MainActor
+    private func openSettingsFromTheSidebarAndTheKeyboard(in app: XCUIApplication, settingsBar: XCUIElement) throws {
+        openSidebar(in: app)
+        let sidebarSettings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(sidebarSettings.waitForExistence(timeout: 5), "No Settings button in the sidebar")
+        sidebarSettings.tap()
+        XCTAssertTrue(settingsBar.waitForExistence(timeout: 5), "Settings did not open from the sidebar")
+        try save(app.screenshot(), name: "settings_from_sidebar")
+        settingsBar.buttons["Done"].tap()
+        XCTAssertTrue(settingsBar.waitForNonExistence(timeout: 5), "Settings stayed open after Done")
+
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(settingsBar.waitForExistence(timeout: 5), "Settings did not open from Command-comma")
+    }
+
+    @MainActor
+    private func openSettingsFromTheToolbarAndTheFilterSheet(in app: XCUIApplication, settingsBar: XCUIElement) throws {
         let toolbarSettings = app.buttons["Settings"]
         XCTAssertTrue(toolbarSettings.waitForExistence(timeout: 10), "No Settings button in the library toolbar")
         toolbarSettings.tap()
