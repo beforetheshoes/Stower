@@ -117,6 +117,20 @@ struct RefusedAndMembersOnlyCaptureTests {
         #expect(captured.artifact.warnings.isEmpty)
     }
 
+    /// The site's own header offers a sign-in above every article.
+    @Test(.timeLimit(.minutes(1)))
+    func aSignInOfferInTheSitesHeaderIsNoSign() async throws {
+        var page = Self.page(
+            Self.paragraph + Self.paragraph,
+            head: "<script type=\"application/ld+json\">{\"@type\":\"NewsArticle\",\"isAccessibleForFree\":false}</script>"
+        )
+        page.body = page.body.replacingOccurrences(
+            of: "<header>", with: "<header><p>Already a subscriber? <a href=\"/signin\">Log in</a></p>"
+        )
+        let captured = try await capture(page)
+        #expect(captured.artifact.warnings.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anArticleThatOnlyWritesAboutMembershipIsNotCalledCutShort() async throws {
         let captured = try await capture(Self.page(

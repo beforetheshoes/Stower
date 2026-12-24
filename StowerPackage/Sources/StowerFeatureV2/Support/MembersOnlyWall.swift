@@ -47,6 +47,7 @@ enum MembersOnlyWall {
               if (text.length > 250 || !isWall(text) || !isShown(el)) continue;
               if ([...el.children].some((child) => isWall(plain(child)))) continue;
               if (el.closest('nav, footer, [role=navigation], [data-stower-hidden]')) continue;
+              if (el.closest('header, [role=banner]') && !el.closest('main, article, [role=main]')) continue;
               // The rest of the block, as long as it is only more of the same.
               let block = el;
               while (block.parentElement && !block.parentElement.matches('body, main, article, [role=main]')) {
