@@ -161,6 +161,58 @@ enum ReaderOriginalPageScript {
             };
 
             window.stowerShowElement = show;
+
+            // The outermost part of the page around an element that stays put
+            // while the page scrolls.
+            function fixedPart(element) {
+                var fixed = null;
+                while (element && element !== document.body && element !== document.documentElement) {
+                    if (getComputedStyle(element).position === 'fixed') { fixed = element; }
+                    element = element.parentElement || (element.getRootNode().host || null);
+                }
+                return fixed;
+            }
+
+            function putAway(element) { element.style.setProperty('display', 'none', 'important'); }
+
+            // An ad's place at the edge of the screen, with no more in it
+            // than a frame of another site and a button to close it.
+            function isEmptyBar(bar) {
+                if (bar.getBoundingClientRect().height > window.innerHeight * 0.4
+                    || getComputedStyle(bar).backgroundImage !== 'none'
+                    || comparable(bar.innerText)) { return false; }
+                return !Array.from(bar.querySelectorAll('*')).some(function(element) {
+                    if (element.shadowRoot || element.matches('video, canvas, input, textarea, select')) { return true; }
+                    if (element.matches('img')) { return element.naturalWidth > 1; }
+                    if (element.matches('svg')) { return element.getBoundingClientRect().width > 40; }
+                    if (!element.matches('iframe')) { return getComputedStyle(element).backgroundImage !== 'none'; }
+                    var framed = element.contentDocument && element.contentDocument.body;
+                    return !!framed && !!(comparable(framed.innerText) || framed.querySelector('img, video, canvas'));
+                });
+            }
+
+            [2, window.innerHeight - 2].forEach(function(y) {
+                [0.1, 0.5, 0.9].forEach(function(share) {
+                    var bar = fixedPart(document.elementFromPoint(window.innerWidth * share, y));
+                    if (bar && isEmptyBar(bar)) { putAway(bar); }
+                });
+            });
+
+            // The page's scripts are what closes a bar that lies over it.
+            document.addEventListener('click', function(event) {
+                var control = event.composedPath().find(function(element) {
+                    return element.matches && element.matches('button, a, [role=button], [class*=close]');
+                });
+                if (!control || event.defaultPrevented) { return; }
+                if (control.matches('a[href]:not([href^="#"])')) { return; }
+                var name = [control.getAttribute('aria-label'), control.title, control.id, control.getAttribute('class')];
+                var closes = /^[×✕✖✗]$/.test(control.textContent.trim())
+                    || /(^|[^a-z])(close|dismiss)/i.test(name.join(' '));
+                var bar = closes && fixedPart(control);
+                if (!bar) { return; }
+                event.preventDefault();
+                putAway(bar);
+            });
         })();
         """
 

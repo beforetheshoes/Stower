@@ -178,6 +178,47 @@ struct ReaderOriginalPageContentsTests {
         #expect(try await isAtTop("d", on: page))
     }
 
+    // MARK: - Bars over the page
+
+    /// An ad's place at the edge of the screen, and nothing in it: the page's
+    /// scripts filled it, and only they could take it away.
+    @Test
+    func aBarLeftEmptyIsPutAway() async throws {
+        let page = try await loaded(article + """
+            <div id="ad" style="position:fixed;bottom:0;left:0;width:100%;height:90px;background:#fffc">
+            <iframe style="width:320px;height:50px"></iframe><span class="ad-close">×</span></div>
+            <div id="note" style="position:fixed;top:0;left:0;width:100%;height:40px">Subscribe today</div>
+            """)
+        #expect(try await isShown("ad", on: page) == false)
+        #expect(try await isShown("note", on: page))
+    }
+
+    @Test
+    func theCloseButtonOnABarStillClosesIt() async throws {
+        let page = try await loaded(article + """
+            <div id="note" style="position:fixed;bottom:0;left:0;width:100%;height:90px"><p style="height:20px">Subscribe today</p>
+            <button id="more">More</button><button id="close" aria-label="Close"><svg width="10" height="10"></svg></button></div>
+            <div id="host"></div>
+            """)
+        _ = try await page.callJavaScript("""
+            document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+                '<div id="inner" style="position:fixed;top:0;height:50px">Sign in to read <button>✕</button></div>';
+            """)
+
+        _ = try await page.callJavaScript("document.getElementById('more').click()")
+        #expect(try await isShown("note", on: page))
+        _ = try await page.callJavaScript("document.getElementById('close').click()")
+        #expect(try await isShown("note", on: page) == false)
+
+        let inner = "document.getElementById('host').shadowRoot.getElementById('inner')"
+        _ = try await page.callJavaScript("\(inner).querySelector('button').click()")
+        #expect(try await page.callJavaScript("return \(inner).getClientRects().length") as? Int == 0)
+    }
+
+    private func isShown(_ id: String, on page: WebPage) async throws -> Bool {
+        try await page.callJavaScript("return document.getElementById('\(id)').getClientRects().length > 0") as? Bool == true
+    }
+
     /// The reader's place is counted in blocks the original page has none
     /// of, so nothing that happens here may be taken for a new one.
     @Test
