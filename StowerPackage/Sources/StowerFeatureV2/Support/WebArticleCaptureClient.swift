@@ -183,6 +183,12 @@ final class WebArticleCaptureSession {
             warnings.append("Some images had not finished loading when the page was saved.")
         }
         try await annotateRenderedSizes()
+        // Before hidden text is looked for, which this block then counts as.
+        let isMembersOnly = try await javascriptString(MembersOnlyWall.findJavaScript) == "1"
+        if isMembersOnly {
+            completeness = .partial
+            warnings.insert(MembersOnlyWall.partialArticleWarning, at: 0)
+        }
         try await annotateHiddenContent()
 
         let finalURL = webView.url ?? sourceURL
@@ -192,11 +198,16 @@ final class WebArticleCaptureSession {
         guard let renderedHTML = try await javascriptString("document.documentElement.outerHTML") else {
             throw URLIngestionError.noExtractableContent
         }
-        var extraction = try RenderedArticleExtractor.extract(
-            renderedHTML: renderedHTML,
-            sourceURL: finalURL,
-            readability: readability
-        )
+        var extraction: RenderedArticleExtraction
+        do {
+            extraction = try RenderedArticleExtractor.extract(
+                renderedHTML: renderedHTML,
+                sourceURL: finalURL,
+                readability: readability
+            )
+        } catch URLIngestionError.noExtractableContent where isMembersOnly {
+            throw URLIngestionError.membersOnly
+        }
         extraction.warnings.append(contentsOf: warnings)
 
         // ReaderDocument remains a derived index for listening/search/AI. The
@@ -582,7 +593,11 @@ private final class CaptureNavigationDelegate: NSObject, WKNavigationDelegate {
         _ webView: WKWebView,
         decidePolicyFor navigationResponse: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
-        guard navigationResponse.isForMainFrame, SiteCheck.isCheck(navigationResponse.response) else { return .allow }
+        // Neither a check nor a refusal is the article. Saved as one, it
+        // would take the place of a copy the library already has.
+        let response = navigationResponse.response
+        guard navigationResponse.isForMainFrame, SiteCheck.isCheck(response) || SiteCheck.isRefusal(response)
+        else { return .allow }
         finish(.failure(SiteVerificationRequiredError()))
         return .cancel
     }

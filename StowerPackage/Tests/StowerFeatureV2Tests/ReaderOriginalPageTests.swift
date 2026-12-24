@@ -1,6 +1,5 @@
 import ConcurrencyExtras
 import Foundation
-import Network
 @testable import StowerFeature
 import Testing
 import WebKit
@@ -12,7 +11,7 @@ import WebKit
 struct ReaderOriginalPageOfflineTests {
     @Test(.timeLimit(.minutes(1)))
     func theSavedPageKeepsItsPicturesAndStylesAndAsksForNothing() async throws {
-        let site = try CountingSite()
+        let site = try LocalSite()
         defer { site.stop() }
         let page = try await open(SavedPage(site: try await site.start()))
 
@@ -24,7 +23,7 @@ struct ReaderOriginalPageOfflineTests {
 
     @Test(.timeLimit(.minutes(1)))
     func thePagesOwnScriptsDoNotRun() async throws {
-        let site = try CountingSite()
+        let site = try LocalSite()
         defer { site.stop() }
         let page = try await open(SavedPage(site: try await site.start()))
 
@@ -36,7 +35,7 @@ struct ReaderOriginalPageOfflineTests {
 
     @Test(.timeLimit(.minutes(1)))
     func anInteractivePageRunsItsScriptsWithoutTheNetwork() async throws {
-        let site = try CountingSite()
+        let site = try LocalSite()
         defer { site.stop() }
         let page = try await open(SavedPage(site: try await site.start()), runsPageScripts: true)
 
@@ -47,7 +46,7 @@ struct ReaderOriginalPageOfflineTests {
 
     @Test(.timeLimit(.minutes(1)))
     func aTappedLinkStillOpensInTheBrowser() async throws {
-        let site = try CountingSite()
+        let site = try LocalSite()
         defer { site.stop() }
         let opened = LockIsolated<[URL]>([])
         let page = try await open(SavedPage(site: try await site.start())) { url in
@@ -281,48 +280,5 @@ private struct SavedPage {
         resource["WebResourceFrameName"] = ""
         resource["WebResourceData"] = data
         return resource
-    }
-}
-
-/// The site the page was saved from, which notes everything asked of it.
-private final class CountingSite: Sendable {
-    let requests = LockIsolated<[String]>([])
-    private let listener: NWListener
-    private let queue = DispatchQueue(label: "CountingSite")
-
-    init() throws {
-        listener = try NWListener(using: .tcp, on: .any)
-    }
-
-    func start() async throws -> URL {
-        listener.newConnectionHandler = { [queue, requests] connection in
-            connection.start(queue: queue)
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
-                let request = String(bytes: data ?? Data(), encoding: .utf8) ?? ""
-                requests.withValue { $0.append(request.components(separatedBy: "\r\n").first ?? "") }
-                connection.send(
-                    content: Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
-                    completion: .contentProcessed { _ in connection.cancel() }
-                )
-            }
-        }
-        let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            listener.stateUpdateHandler = { [listener] state in
-                switch state {
-                case .ready:
-                    continuation.resume(returning: listener.port?.rawValue ?? 0)
-                case .failed(let error):
-                    continuation.resume(throwing: error)
-                default:
-                    break
-                }
-            }
-            listener.start(queue: queue)
-        }
-        return try #require(URL(string: "http://localhost:\(port)/"))
-    }
-
-    func stop() {
-        listener.cancel()
     }
 }

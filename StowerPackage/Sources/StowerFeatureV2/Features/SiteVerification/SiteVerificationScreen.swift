@@ -10,7 +10,11 @@ struct SiteVerificationScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("Complete the site’s check. Stower saves the article as soon as you’re let in.")
+            Text(
+                store.isRefused
+                    ? "The site isn’t showing the article. If it lets you in from this page, Stower saves it then."
+                    : "Complete the site’s check. Stower saves the article as soon as you’re let in."
+            )
                 .font(.callout)
                 .foregroundStyle(palette.tx2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -41,6 +45,8 @@ struct SiteVerificationScreen: View {
                 switch event {
                 case .passed:
                     store.send(.pagePassed(page))
+                case .refused:
+                    store.send(.pageRefused)
                 case .failed(let message):
                     store.send(.pageFailed(message))
                 }

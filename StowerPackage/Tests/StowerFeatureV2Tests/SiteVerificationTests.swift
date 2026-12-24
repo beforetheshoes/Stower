@@ -192,6 +192,24 @@ struct SiteVerificationQueueTests {
 
     @MainActor
     @Test
+    func aRefusedPageSaysSoUntilItIsTriedAgain() async throws {
+        let url = try #require(URL(string: source))
+        let store = TestStore(
+            initialState: SiteVerificationFeature.State(url: url, target: .article(UUID(7)))
+        ) {
+            SiteVerificationFeature()
+        }
+        await store.send(.pageRefused) { $0.isRefused = true }
+        await store.send(.pageFailed("Offline")) { $0.phase = .failed("Offline") }
+        await store.send(.tryAgainTapped) {
+            $0.phase = .checking
+            $0.isRefused = false
+            $0.attempt = 1
+        }
+    }
+
+    @MainActor
+    @Test
     func theCheckOpensFromAHeldSaveAndFromARefresh() async throws {
         let url = try #require(URL(string: source))
         let item = SavedItem(title: "Just a moment…", content: "Body", renderFormat: .structuredV1)
