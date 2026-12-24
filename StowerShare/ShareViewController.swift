@@ -1,7 +1,6 @@
 import Social
 import StowerData
 import UIKit
-import UniformTypeIdentifiers
 
 /// The share extension's principal view controller.
 ///
@@ -10,7 +9,7 @@ import UniformTypeIdentifiers
 ///
 /// 1. Show a loading state (background + spinner + "Saving to Stower…") so the
 ///    user gets instant feedback instead of a blank page.
-/// 2. Pull the shared URL or text off the main thread via `NSItemProvider`.
+/// 2. Read what was shared with `SharedItemLoader`.
 /// 3. Bootstrap the shared app-group database on a background task and enqueue
 ///    an ingestion job so the main app processes the URL on next launch.
 /// 4. Transition to a success or error state for ~0.9 seconds, then complete
@@ -134,222 +133,15 @@ final class ShareViewController: UIViewController {
             return
         }
 
-        for inputItem in inputItems {
-            guard let attachments = inputItem.attachments else { continue }
-            for attachment in attachments {
-                // PDF must be checked BEFORE url/text — Safari-shared PDFs
-                // often carry a companion URL attachment for the page where
-                // the PDF was found, which would otherwise misroute into the
-                // URL path and try to HTML-scrape an `about:blank` target.
-                if attachment.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
-                    processPDFAttachment(attachment)
-                    return
-                }
-                if attachment.hasItemConformingToTypeIdentifier(UTType.epub.identifier) {
-                    processEPUBAttachment(attachment)
-                    return
-                }
-                if attachment.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                    processPotentialTextFileAttachment(attachment)
-                    return
-                }
-                if attachment.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                    processURLAttachment(attachment)
-                    return
-                }
-                if attachment.hasItemConformingToTypeIdentifier(UTType.text.identifier) {
-                    processTextAttachment(attachment)
-                    return
-                }
-            }
-        }
-
-        finish(with: .failure("No URL, text, markdown, PDF, or EPUB in the share."))
-    }
-
-    /// Share extensions have a ~120 MB memory ceiling. `loadItem` can return
-    /// a fully-materialized `Data` blob (which blows the budget on anything
-    /// larger than ~15 MB); `loadFileRepresentation` hands us a short-lived
-    /// file URL instead. We copy that file into our own temp scratch before
-    /// returning from the callback (the URL becomes invalid immediately
-    /// after) and hand the scratch off to `ShareIngestionClient.enqueuePDF`,
-    /// which copies again into the shared App Group container so the main
-    /// app can find it when it drains the ingestion queue.
-    private func processPDFAttachment(_ attachment: NSItemProvider) {
-        attachment.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { [weak self] url, error in
-            if let error {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Share load failed: \(error.localizedDescription)")
-                }
-                return
-            }
-            guard let url else {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Shared item isn't a PDF file.")
-                }
-                return
-            }
+        let providers = inputItems.flatMap { $0.attachments ?? [] }
+        Task { [weak self] in
             do {
-                let scratch = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(UUID().uuidString).pdf")
-                try FileManager.default.copyItem(at: url, to: scratch)
-                Task { @MainActor [weak self] in
-                    self?.enqueueOnBackground {
-                        defer { try? FileManager.default.removeItem(at: scratch) }
-                        try await ShareIngestionClient.enqueuePDF(scratch)
-                    }
-                }
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Couldn't copy PDF: \(error.localizedDescription)")
-                }
-            }
-        }
-    }
-
-    /// Same copy-before-returning handling as `processPDFAttachment`. The
-    /// scratch copy keeps the shared file's name inside a UUID-named
-    /// directory, because the name is the title fallback for books whose
-    /// package document has no title.
-    private func processEPUBAttachment(_ attachment: NSItemProvider) {
-        let suggestedName = attachment.suggestedName
-        attachment.loadFileRepresentation(forTypeIdentifier: UTType.epub.identifier) { [weak self] url, error in
-            if let error {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Share load failed: \(error.localizedDescription)")
-                }
-                return
-            }
-            guard let url else {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Shared item isn't an EPUB file.")
-                }
-                return
-            }
-            do {
-                let scratchDir = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: scratchDir, withIntermediateDirectories: true)
-                var filename = url.lastPathComponent.isEmpty ? (suggestedName ?? "book") : url.lastPathComponent
-                if !filename.lowercased().hasSuffix(".epub") {
-                    filename += ".epub"
-                }
-                let scratch = scratchDir.appendingPathComponent(filename)
-                try FileManager.default.copyItem(at: url, to: scratch)
-                Task { @MainActor [weak self] in
-                    self?.enqueueOnBackground {
-                        defer { try? FileManager.default.removeItem(at: scratchDir) }
-                        try await ShareIngestionClient.enqueueEPUB(scratch)
-                    }
-                }
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Couldn't copy EPUB: \(error.localizedDescription)")
-                }
-            }
-        }
-    }
-
-    private func processURLAttachment(_ attachment: NSItemProvider) {
-        attachment.loadObject(ofClass: NSURL.self) { [weak self] object, error in
-            if let error {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Share load failed: \(error.localizedDescription)")
-                }
-                return
-            }
-            guard let object = object as? NSURL else {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Shared item isn't a URL.")
-                }
-                return
-            }
-            let url = object as URL
-            Task { @MainActor [weak self] in
+                let content = try await SharedItemLoader.load(providers)
                 self?.enqueueOnBackground {
-                    try await ShareIngestionClient.enqueueURL(url)
-                    // The link is saved. Fetch its page too while the
-                    // extension is still running, so the article is there to
-                    // read the moment Stower is opened.
-                    ShareIngestionClient.stagePageSoon(for: url)
-                }
-            }
-        }
-    }
-
-    private func processPotentialTextFileAttachment(_ attachment: NSItemProvider) {
-        attachment.loadFileRepresentation(
-            forTypeIdentifier: UTType.fileURL.identifier
-        ) { [weak self] url, error in
-            if let error {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Share load failed: \(error.localizedDescription)")
-                }
-                return
-            }
-            guard let url else {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Shared file isn't readable.")
-                }
-                return
-            }
-            guard let mode = TextImportDetector.importMode(for: url) else {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Unsupported shared file type.")
-                }
-                return
-            }
-            do {
-                let data = try Data(contentsOf: url)
-                let text = Self.decodedImportedText(from: data)
-                let titleHint = TextImportDetector.normalizedTitleHint(from: url)
-                Task { @MainActor [weak self] in
-                    self?.enqueueOnBackground {
-                        switch mode {
-                        case .markdown:
-                            try await ShareIngestionClient.enqueueMarkdown(text, titleHint: titleHint)
-                        case .auto, .plainText:
-                            try await ShareIngestionClient.enqueueText(text, titleHint: titleHint, mode: mode)
-                        }
-                    }
+                    try await ShareIngestionClient.enqueue(content)
                 }
             } catch {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Couldn't read shared text file: \(error.localizedDescription)")
-                }
-            }
-        }
-    }
-
-    private func processTextAttachment(_ attachment: NSItemProvider) {
-        attachment.loadObject(ofClass: NSString.self) { [weak self] object, error in
-            if let error {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Share load failed: \(error.localizedDescription)")
-                }
-                return
-            }
-            guard let object = object as? NSString else {
-                Task { @MainActor [weak self] in
-                    self?.reportFailureOnMain("Shared item isn't text.")
-                }
-                return
-            }
-            let text = object as String
-            Task { @MainActor [weak self] in
-                self?.enqueueOnBackground {
-                    switch SharedTextClassifier.classify(text) {
-                    case .singleURL(let url):
-                        try await ShareIngestionClient.enqueueURL(url)
-                        ShareIngestionClient.stagePageSoon(for: url)
-                    case .text(let payload):
-                        try await ShareIngestionClient.enqueueText(
-                            payload.content,
-                            titleHint: payload.titleHint,
-                            mode: payload.mode
-                        )
-                    }
-                }
+                self?.reportFailureOnMain(error.localizedDescription)
             }
         }
     }
@@ -388,22 +180,6 @@ final class ShareViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             self?.completeRequest()
         }
-    }
-
-    nonisolated private static func decodedImportedText(from data: Data) -> String {
-        if let text = String(data: data, encoding: .utf8) {
-            return text
-        }
-        if let text = String(data: data, encoding: .utf16) {
-            return text
-        }
-        if let text = String(data: data, encoding: .utf16LittleEndian) {
-            return text
-        }
-        if let text = String(data: data, encoding: .utf16BigEndian) {
-            return text
-        }
-        return String(bytes: data, encoding: .utf8) ?? ""
     }
 
     // MARK: - Timeout + completion

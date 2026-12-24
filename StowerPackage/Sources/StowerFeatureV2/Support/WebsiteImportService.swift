@@ -2,6 +2,8 @@ import CryptoKit
 import Foundation
 import OSLog
 import StowerData
+import UniformTypeIdentifiers
+import ZIPFoundation
 
 private let kWebsiteImportLog = Logger.stower("WebsiteImport")
 
@@ -35,6 +37,18 @@ enum WebsiteImportService {
                 return "Website archive is still downloading (\(byteCount) bytes, expected sha256 \(expected.prefix(8)), got \(received.prefix(8)))."
             }
         }
+    }
+
+    /// `url` itself, or for a single HTML file, a zip beside it with that file
+    /// as the `index.html`, so it is stored and synced like any other website.
+    static func zippedWebsite(at url: URL) throws -> URL {
+        guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .html) == true else { return url }
+        let zipURL = url.deletingPathExtension().appendingPathExtension("zip")
+        // An interrupted import runs again and may have left one here.
+        try? FileManager.default.removeItem(at: zipURL)
+        let archive = try Archive(url: zipURL, accessMode: .create)
+        try archive.addEntry(with: "index.html", fileURL: url, compressionMethod: .deflate)
+        return zipURL
     }
 
     /// Runs the full import for a zip that already lives on disk:
