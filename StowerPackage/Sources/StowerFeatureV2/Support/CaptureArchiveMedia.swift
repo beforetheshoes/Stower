@@ -44,7 +44,8 @@ actor CaptureArchiveMedia {
         return try Data(contentsOf: file, options: .alwaysMapped)
     }
 
-    private func video(for gif: Data) async -> Data? {
+    /// `gif` as video, or nil if it has to stay as it is.
+    func video(for gif: Data) async -> Data? {
         let digest = SHA256.hash(data: gif)
         if let known = videos[digest] {
             return known

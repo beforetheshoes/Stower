@@ -70,6 +70,12 @@ enum WebArchiveFixture {
         return resources(in: try #require(plist as? [String: Any]))
     }
 
+    static func html(in archive: Data) throws -> String? {
+        let plist = try PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any]
+        let main = plist?["WebMainResource"] as? [String: Any]
+        return (main?["WebResourceData"] as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     private static func resources(in tree: [String: Any]) -> [Resource] {
         let own = (tree["WebSubresources"] as? [[String: Any]] ?? []).map {
             Resource(

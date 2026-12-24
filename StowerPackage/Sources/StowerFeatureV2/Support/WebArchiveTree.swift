@@ -3,6 +3,7 @@ import Foundation
 /// A web archive taken apart so its saved resources can be changed.
 struct WebArchiveTree {
     struct Resource {
+        let url: String
         let data: Data
         let mimeType: String
 
@@ -15,6 +16,7 @@ struct WebArchiveTree {
         static let main = "WebMainResource"
         static let subresources = "WebSubresources"
         static let frames = "WebSubframeArchives"
+        static let url = "WebResourceURL"
         static let data = "WebResourceData"
         static let mimeType = "WebResourceMIMEType"
         static let response = "WebResourceResponse"
@@ -92,7 +94,7 @@ struct WebArchiveTree {
     }
 
     mutating func replace(_ index: Int, with data: Data, mimeType: String) {
-        resources[index] = Resource(data: data, mimeType: mimeType)
+        resources[index] = Resource(url: resources[index].url, data: data, mimeType: mimeType)
         var position = 0
         page.update { resource in
             defer { position += 1 }
@@ -103,6 +105,27 @@ struct WebArchiveTree {
             // The server's answer describes the bytes that were replaced.
             resource[Key.response] = nil
             return resource
+        }
+    }
+
+    /// Adds a resource to the page itself.
+    mutating func add(_ resource: Resource) {
+        var entry = [String: Any]()
+        entry[Key.url] = resource.url
+        entry[Key.data] = resource.data
+        entry[Key.mimeType] = resource.mimeType
+        page.resources.append(entry)
+        readResources()
+    }
+
+    /// Replaces `text` wherever the markup of the page has it.
+    mutating func replaceText(_ text: String, with replacement: String) {
+        page.updateText { data in
+            var data = data
+            while let found = data.range(of: Data(text.utf8)) {
+                data.replaceSubrange(found, with: Data(replacement.utf8))
+            }
+            return data
         }
     }
 
@@ -174,6 +197,7 @@ struct WebArchiveTree {
         page.update { resource in
             found.append(
                 Resource(
+                    url: resource[Key.url] as? String ?? "",
                     data: Page.bytes(resource[Key.data]) ?? Data(),
                     mimeType: resource[Key.mimeType] as? String ?? ""
                 )

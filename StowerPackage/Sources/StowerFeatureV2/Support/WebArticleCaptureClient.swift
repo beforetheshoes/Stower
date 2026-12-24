@@ -95,8 +95,6 @@ final class WebArticleCaptureSession {
     /// largest variant of every image into the offline archive.
     private static let captureViewport = CGRect(x: 0, y: 0, width: 1024, height: 1366)
 
-    private static let largeArchiveByteCount = 32 * 1_048_576
-
     private init(webView: WKWebView) {
         self.webView = webView
         webView.navigationDelegate = navigator
@@ -189,8 +187,8 @@ final class WebArticleCaptureSession {
 
         let finalURL = webView.url ?? sourceURL
         let readability = try await runMozillaReadability()
-        let media = CaptureArchiveMedia()
-        let originalArchive = try await media.compacted(createWebArchive())
+        let archiver = PageArchiver(webView: webView)
+        let originalArchive = try await archiver.archive()
         guard let renderedHTML = try await javascriptString("document.documentElement.outerHTML") else {
             throw URLIngestionError.noExtractableContent
         }
@@ -225,7 +223,7 @@ final class WebArticleCaptureSession {
             completeness = .partial
             warnings.append("Some images had not finished loading when the page was saved.")
         }
-        let readerArchive = try await media.compacted(createWebArchive())
+        let readerArchive = try await archiver.archive()
         let captureID = UUID()
         let artifact = try await ArticleCapturePackage.stageFitting(
             captureID: captureID,
@@ -528,24 +526,6 @@ final class WebArticleCaptureSession {
                     continuation.resume(returning: ())
                 }
             }
-        }
-    }
-
-    /// The page as a web archive, held in a file and not in memory: a page
-    /// with a few large animations comes to hundreds of megabytes.
-    private func createWebArchive() async throws -> Data {
-        let archive = try await CaptureArchiveMedia.mapped(createWebArchiveData())
-        if archive.count >= Self.largeArchiveByteCount {
-            // WebKit lets go of its own copies a moment after handing the
-            // archive over. Working on it before then would add to them.
-            try await Task.sleep(for: .milliseconds(500))
-        }
-        return archive
-    }
-
-    private func createWebArchiveData() async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            webView.createWebArchiveData { result in continuation.resume(with: result) }
         }
     }
 }

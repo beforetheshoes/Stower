@@ -157,6 +157,63 @@ struct CaptureAssetStoreTests {
         #expect(ArticleCapturePackage.archiveURL(for: item.id, original: false) != nil)
     }
 
+    /// Another device gets the package from the asset store, or as chunk rows
+    /// from an earlier version. Either way its videos have to arrive.
+    @Test(arguments: [false, true])
+    func hydrate_restoresACaptureWithVideosInPlaceOfAnimations(chunked: Bool) async throws {
+        let fixture = try makeFixture()
+        let item = try await withFixtureDependencies(fixture) {
+            try await fixture.repository.createItemFromIngestion(.sharedText("Article"))
+        }
+        defer { AssetArchiver.deleteArchive(for: item.id) }
+        let sourceURL = try #require(URL(string: "https://example.com/story"))
+        let clip = WebArchiveFixture.Resource(
+            url: "https://example.com/clip.gif",
+            mimeType: "image/gif",
+            data: try GIFFixture.gif()
+        )
+        let archive = await CaptureArchiveMedia().compacted(
+            try WebArchiveFixture.archive(html: #"<p>Body</p><img src="clip.gif">"#, resources: [clip])
+        )
+        let artifact = try ArticleCapturePackage.stage(
+            captureID: UUID(),
+            sourceURL: sourceURL,
+            content: ArticleCapturePackage.Content(
+                readerArchive: archive,
+                originalArchive: archive,
+                document: ReaderDocument(title: "Story", blocks: [.paragraph([.text("Body")])]),
+                plainText: "Body"
+            ),
+            completeness: .complete,
+            warnings: []
+        )
+        defer { try? FileManager.default.removeItem(at: artifact.stagedPackageURL.deletingLastPathComponent()) }
+
+        try await withFixtureDependencies(fixture) {
+            if chunked {
+                let (manifest, chunks) = try ArticleCapturePackage.makeChunks(from: artifact, itemID: item.id)
+                try await fixture.repository.saveArticleCapture(manifest, chunks)
+            } else {
+                let manifest = try ArticleCapturePackage.makeManifest(from: artifact, itemID: item.id)
+                try await fixture.repository.saveArticleCapture(manifest, [])
+                try await fixture.store.put(
+                    AssetManifest.makeRecordName(kind: .capture, itemID: item.id, sha256: artifact.sha256),
+                    data: Data(contentsOf: artifact.stagedPackageURL)
+                )
+            }
+            let result = try await ArticleSaveClient.live.hydrate(item.id, sourceURL)
+            #expect(result.state == .ready)
+        }
+
+        for original in [true, false] {
+            let url = try #require(ArticleCapturePackage.archiveURL(for: item.id, original: original))
+            let installed = try Data(contentsOf: url)
+            #expect(installed == archive)
+            #expect(try WebArchiveFixture.resources(in: installed).map(\.mimeType) == ["video/mp4"])
+            #expect(ReaderCaptureArchive.unpackNow(installed) != nil)
+        }
+    }
+
     @Test
     func hydrate_throwsWhenAssetUnavailableInsteadOfRefetching() async throws {
         let fixture = try makeFixture()
