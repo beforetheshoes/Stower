@@ -13,6 +13,35 @@ public enum ShareIngestionClient {
         }
     }
 
+    /// Queues whatever `SharedItemLoader` read, and removes its scratch copy.
+    public static func enqueue(_ content: SharedContent) async throws {
+        switch content {
+        case .link(let url):
+            try await enqueueURL(url)
+            // The link is saved. Fetch its page too while the extension is
+            // still running, so the article is there to read the moment
+            // Stower is opened.
+            stagePageSoon(for: url)
+        case let .text(text, titleHint, .markdown):
+            try await enqueueMarkdown(text, titleHint: titleHint)
+        case let .text(text, titleHint, mode):
+            try await enqueueText(text, titleHint: titleHint, mode: mode)
+        case .pdf(let file):
+            defer { removeScratchDirectory(of: file) }
+            try await enqueuePDF(file)
+        case .epub(let file):
+            defer { removeScratchDirectory(of: file) }
+            try await enqueueEPUB(file)
+        case .webPage(let file):
+            defer { removeScratchDirectory(of: file) }
+            try await enqueueWebsite(file)
+        }
+    }
+
+    private static func removeScratchDirectory(of file: URL) {
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
     public static func enqueueURL(_ url: URL) async throws {
         try await enqueueURL(url, repository: bootstrappedRepository())
     }
@@ -112,9 +141,10 @@ public enum ShareIngestionClient {
         )
     }
 
-    /// Copies a `.zip` website archive into the shared App Group container
-    /// and enqueues a `.website` job for it. See `stageAndEnqueue`.
-    public static func enqueueWebsiteZip(_ sourceURL: URL) async throws {
+    /// Copies a `.zip` website archive, or a single HTML file, into the shared
+    /// App Group container and enqueues a `.website` job for it. See
+    /// `stageAndEnqueue`.
+    public static func enqueueWebsite(_ sourceURL: URL) async throws {
         try await stageAndEnqueue(
             sourceURL,
             as: .website,

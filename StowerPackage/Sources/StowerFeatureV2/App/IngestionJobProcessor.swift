@@ -264,16 +264,16 @@ private func processIngestionJob(
                 throw IngestionProcessingError.invalidHydrationURL(payload.url)
             }
         case .website:
-            // Payload is the absolute path of a .zip file the share extension
-            // (or another background enqueuer) copied into the shared App
-            // Group container (PendingWebsites/{uuid}/). The in-app picker
+            // Payload is the absolute path of a .zip or .html file the share
+            // extension (or another background enqueuer) copied into the shared
+            // App Group container (PendingWebsites/{uuid}/). The in-app picker
             // path imports inline via WebsiteImportService without touching
             // this queue.
-            let zipURL = URL(fileURLWithPath: job.payload)
-            let scratchDir = zipURL.deletingLastPathComponent()
+            let websiteURL = URL(fileURLWithPath: job.payload)
+            let scratchDir = websiteURL.deletingLastPathComponent()
             do {
                 _ = try await WebsiteImportService.importWebsite(
-                    zipURL: zipURL,
+                    zipURL: WebsiteImportService.zippedWebsite(at: websiteURL),
                     repository: repository
                 )
                 try? FileManager.default.removeItem(at: scratchDir)
@@ -281,7 +281,7 @@ private func processIngestionJob(
                 // Keep the staged file: the job runs again.
                 throw error
             } catch {
-                let fallback = zipURL.deletingPathExtension().lastPathComponent
+                let fallback = websiteURL.deletingPathExtension().lastPathComponent
                 _ = try? await repository.createItemFromIngestion(
                     .sharedText("Failed to import website: \(fallback)\n\n\(error.localizedDescription)")
                 )
