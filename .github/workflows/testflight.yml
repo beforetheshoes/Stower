@@ -19,7 +19,7 @@ jobs:
   testflight:
     # Stower targets iOS 27 / macOS 27, so it needs the Xcode 27 SDK. Same runner label the
     # Blocks TestFlight workflow ships from.
-    runs-on: stower-ship-1e581c49
+    runs-on: stower-ship-aa9ec283
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -58,9 +58,9 @@ jobs:
           TESTFLIGHT_GROUPS: ${{ vars.TESTFLIGHT_GROUPS }}
         run: |
           set -euo pipefail
-          # Build 44 already shipped, and the lanes go one past the highest number
-          # they know of, so this makes the next one 45.
-          echo 44 > "$RUNNER_TEMP/stower-last-build-number"
+          # Build 45 already shipped, and the lanes go one past the highest number
+          # they know of, so this makes the next one 46.
+          echo 45 > "$RUNNER_TEMP/stower-last-build-number"
           # Closing the lid puts the Mac to sleep, which broke signing last time.
           lid_open() {
             ioreg -r -k AppleClamshellState -d 4 | grep '"AppleClamshellState" = No' ||
