@@ -104,6 +104,90 @@ struct WebArticleCaptureIntegrationTests {
         #expect(originalText.contains("JavaScript-rendered article body"))
     }
 
+    private func pageOfText(script: String) -> LocalSite.Page {
+        let text = String(repeating: "<p>The surveyor cut a mark into the wall, and measured every height from it.</p>", count: 8)
+        return LocalSite.Page(
+            headers: ["Content-Type: text/html; charset=utf-8"],
+            body: """
+                <!doctype html><html><head><title>A busy page</title></head><body>
+                <article><h1>A busy page</h1>\(text)</article><script>\(script)</script></body></html>
+                """
+        )
+    }
+
+    /// On a busy device every question put to the page takes long to answer.
+    /// That says nothing about the page, which stands still.
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageThatAnswersSlowlyIsNotCalledUnfinished() async throws {
+        let page = pageOfText(script: """
+            const start = Date.now();
+            const timer = setInterval(() => {
+              const end = Date.now() + 1300;
+              while (Date.now() < end) {}
+              if (Date.now() - start > 9000) clearInterval(timer);
+            }, 1);
+            """)
+        let site = try LocalSite(["/": page])
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureClient.live.capture(address)
+        defer {
+            try? FileManager.default.removeItem(
+                at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+            )
+        }
+        #expect(captured.ingestion.processingError == nil)
+        #expect(captured.ingestion.processingState == .ready)
+    }
+
+    /// Ads bring in one script after another, each in a frame nobody sees.
+    /// The article was finished long before.
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageWhoseAdsKeepLoadingIsNotCalledUnfinished() async throws {
+        let page = pageOfText(script: """
+            setInterval(() => {
+              const script = document.createElement('script');
+              script.textContent = 'window.ad = ' + Date.now();
+              document.head.append(script);
+              const frame = document.createElement('iframe');
+              frame.style.display = 'none';
+              document.body.append(frame);
+            }, 100);
+            """)
+        let site = try LocalSite(["/": page])
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureClient.live.capture(address)
+        defer {
+            try? FileManager.default.removeItem(
+                at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+            )
+        }
+        #expect(captured.ingestion.processingError == nil)
+        #expect(captured.ingestion.processingState == .ready)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageThatNeverStopsChangingIsSavedAsUnfinished() async throws {
+        let page = pageOfText(script: """
+            setInterval(() => document.querySelector('article').append(document.createElement('hr')), 100);
+            """)
+        let site = try LocalSite(["/": page])
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureClient.live.capture(address)
+        defer {
+            try? FileManager.default.removeItem(
+                at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+            )
+        }
+        #expect(captured.ingestion.processingState == .partial)
+        #expect(captured.ingestion.processingError?.contains("kept changing") == true)
+    }
+
     @Test(.timeLimit(.minutes(2)))
     @MainActor
     func lazyImagesBelowTheFoldAreInBothArchives() async throws {
@@ -116,7 +200,7 @@ struct WebArticleCaptureIntegrationTests {
         let sourceURL = try #require(URL(string: "http://localhost:\(port)/"))
 
         let captured = try await WebArticleCaptureClient.live.capture(sourceURL)
-        #expect(captured.ingestion.processingState == .ready)
+        #expect(captured.ingestion.processingState == .ready, "\(captured.ingestion.processingError ?? "")")
 
         let itemID = UUID()
         defer { AssetArchiver.deleteArchive(for: itemID) }
@@ -135,6 +219,43 @@ struct WebArticleCaptureIntegrationTests {
                     resources.contains { $0.hasSuffix("/" + image) },
                     "The \(original ? "original" : "reader") archive is missing \(image)"
                 )
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func largeAnimationsAreSavedAsVideoInBothArchives() async throws {
+        let gif = try GIFFixture.gif()
+        let server = try SlowImageServer(imageDelay: .zero, animation: gif)
+        let port = try await server.start()
+        defer { server.stop() }
+        let sourceURL = try #require(URL(string: "http://localhost:\(port)/animated"))
+
+        // The page is captured by itself, and as it stands in a view the
+        // user was looking at, which is what a refresh behind a check does.
+        let hidden = try await WebArticleCaptureClient.live.capture(sourceURL)
+        let visible = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
+        visible.load(URLRequest(url: sourceURL))
+        while visible.isLoading || visible.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let open = try await WebArticleCaptureSession.capture(openIn: visible, sourceURL: sourceURL)
+
+        for captured in [hidden, open] {
+            #expect(captured.ingestion.processingState == .ready)
+            #expect(captured.artifact.byteCount < gif.count / 2)
+            let itemID = UUID()
+            defer { AssetArchiver.deleteArchive(for: itemID) }
+            defer {
+                try? FileManager.default.removeItem(
+                    at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+                )
+            }
+            try ArticleCapturePackage.install(captured.artifact, for: itemID)
+            for original in [true, false] {
+                let archiveURL = try #require(ArticleCapturePackage.archiveURL(for: itemID, original: original))
+                let clips = try WebArchiveFixture.resources(in: Data(contentsOf: archiveURL))
+                    .filter { $0.url.hasSuffix("/clip.gif") }
+                #expect(clips.map(\.mimeType) == ["video/mp4"])
             }
         }
     }
@@ -224,13 +345,17 @@ private final class SlowImageServer: Sendable {
     private let imageDelay: Duration
     private let queue = DispatchQueue(label: "SlowImageServer")
 
-    init(imageDelay: Duration) throws {
+    private let animation: Data
+
+    init(imageDelay: Duration, animation: Data = Data()) throws {
+        self.animation = animation
         self.listener = try NWListener(using: .tcp, on: .any)
         self.imageDelay = imageDelay
     }
 
     func start() async throws -> UInt16 {
         let imageDelay = self.imageDelay
+        let animation = self.animation
         let queue = self.queue
         listener.newConnectionHandler = { connection in
             connection.start(queue: queue)
@@ -245,6 +370,10 @@ private final class SlowImageServer: Sendable {
                     }
                 } else if path.hasSuffix(".png") {
                     Self.respond(on: connection, type: "image/png", body: Self.onePixelPNG)
+                } else if path.hasSuffix(".gif") {
+                    Self.respond(on: connection, type: "image/gif", body: animation)
+                } else if path.hasSuffix("/animated") {
+                    Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.animatedPage.utf8))
                 } else if path.hasSuffix("/essay") {
                     Self.respond(on: connection, type: "text/html; charset=utf-8", body: Data(Self.essayPage.utf8))
                 } else if path.hasSuffix("/icons") {
@@ -297,6 +426,13 @@ private final class SlowImageServer: Sendable {
 
     private static let essayParagraph = """
         <p>The surveyor cut a mark into the wall, and from that mark every height in the country was measured, one careful line after another, across fields, rivers, and hills. It was slow work, done by hand, and it was done well enough to last.</p>
+        """
+
+    private static let animatedPage = """
+        <!doctype html><html><head><title>Animated fixture</title></head><body>
+        <article><h1>Animated fixture</h1>\(essayParagraph)
+        <figure><img src="clip.gif" alt="A clip" width="320" height="240"></figure>
+        \(essayParagraph)\(essayParagraph)</article></body></html>
         """
 
     private static let iconPage = """

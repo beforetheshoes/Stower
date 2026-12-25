@@ -840,6 +840,34 @@ struct AppFeatureTests {
     }
 
     @Test
+    func aRefreshFromAnEarlierRunIsSettledOnceForThisLaunch() async {
+        let launch = Date(timeIntervalSince1970: 30_000)
+        let now = LockIsolated(launch)
+        let settledBefore = LockIsolated<[Date]>([])
+        let store = TestStore(initialState: AppFeature.State()) {
+            AppFeature()
+        } withDependencies: {
+            prepareStartupStubs(&$0)
+            $0.date = DateGenerator { now.value }
+            $0.stowerRepository.settleInterruptedRefreshes = { date in
+                settledBefore.withValue { $0.append(date) }
+                return 0
+            }
+        }
+        store.exhaustivity = .off(showSkippedAssertions: false)
+
+        await store.send(.onAppear)
+        await store.receive(.startupFinished)
+        // The Mac's window closed and opened again: a refresh started in
+        // between is still running.
+        now.setValue(launch.addingTimeInterval(60))
+        await store.send(.onAppear)
+        await store.receive(.startupFinished)
+
+        #expect(settledBefore.value == [launch, launch])
+    }
+
+    @Test
     func backgroundingDuringStartupMaintenanceCancelsItAndRerunsOnActivation() async {
         let (gate, _) = AsyncStream<Void>.makeStream()
         let backfills = LockIsolated(0)

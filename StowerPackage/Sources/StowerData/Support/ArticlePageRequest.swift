@@ -23,12 +23,23 @@ public enum ArticlePageRequest {
         timeout: TimeInterval,
         maximumBytes: Int
     ) async throws -> StagedPageStore.Page? {
+        try await page(at: url, session: session, timeout: timeout, maximumBytes: maximumBytes) { _ in }
+    }
+
+    /// `onPiece` is told the size of each piece of the page as it is taken.
+    static func page(
+        at url: URL,
+        session: URLSession,
+        timeout: TimeInterval,
+        maximumBytes: Int,
+        onPiece: @escaping @Sendable (Int) -> Void
+    ) async throws -> StagedPageStore.Page? {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(accept, forHTTPHeaderField: "Accept")
 
-        let download = LimitedDownload(maximumBytes: maximumBytes)
+        let download = LimitedDownload(maximumBytes: maximumBytes, onPiece: onPiece)
         guard let (body, response) = try await download.run(request, in: session) else { return nil }
         return StagedPageStore.Page(
             html: body,
@@ -54,10 +65,12 @@ private final class LimitedDownload: NSObject, URLSessionDataDelegate, Sendable 
     }
 
     private let maximumBytes: Int
+    private let onPiece: @Sendable (Int) -> Void
     private let state = Mutex(State())
 
-    init(maximumBytes: Int) {
+    init(maximumBytes: Int, onPiece: @escaping @Sendable (Int) -> Void) {
         self.maximumBytes = maximumBytes
+        self.onPiece = onPiece
     }
 
     /// The page and its response, or nil if it was refused.
@@ -94,6 +107,7 @@ private final class LimitedDownload: NSObject, URLSessionDataDelegate, Sendable 
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        onPiece(data.count)
         let isTooLarge = state.withLock { state in
             guard !state.isRefused, state.body.count + data.count <= maximumBytes else {
                 state.isRefused = true

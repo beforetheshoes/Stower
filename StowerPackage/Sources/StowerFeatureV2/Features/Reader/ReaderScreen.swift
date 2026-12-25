@@ -522,12 +522,14 @@ public struct ReaderScreen: View {
                     appearance: store.appearance,
                     fontScale: readerFontScale,
                     viewportWidth: store.viewportWidth,
-                    insets: readerInsets,
+                    insets: pageInsets(for: item),
                     isWebViewFormat: store.effectiveRenderFormat == .webView,
                     usesNativeCapture: item.captureVersion > 0,
                     highlightedBlockIndex: store.speech.currentBlockIndex,
                     restoreBlockIndex: item.lastReadBlockIndex,
                     scrollRequest: store.scrollRequest,
+                    contents: store.contents,
+                    runsPageScripts: item.renderFormat == .webView,
                     onOpenInlineEmbed: { urlString in
                         store.send(.openInlineWebEmbed(urlString))
                     },
@@ -649,9 +651,13 @@ public struct ReaderScreen: View {
                 pageWidth: CGFloat(store.viewportWidth ?? 0),
                 fontScale: readerFontScale,
                 restoreBlockIndex: item.lastReadBlockIndex,
-                insets: readerInsets
+                insets: pageInsets(for: item)
             )
         )
+    }
+
+    private func pageInsets(for item: SavedItem) -> ReaderInsets {
+        readerInsets.below(notice: item.processingState == .partial)
     }
 
     private func contentReloadToken(for item: SavedItem) -> Int {

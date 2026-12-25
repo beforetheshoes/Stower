@@ -33,6 +33,18 @@ func parseBlocks(root: Element, baseURL: URL) throws -> ParsedBlocks {
     )
     try chrome.remove()
 
+    // A heading that is one whole link to itself is words first and a
+    // permalink second: keep the words before the permalinks go.
+    for link in try body.select("h1 > a, h2 > a, h3 > a, h4 > a, h5 > a, h6 > a").array() {
+        guard let heading = link.parent(), try heading.text() == link.text(),
+              try link.text().contains(where: \.isLetter)
+        else { continue }
+        let target = try link.attr("href")
+        if target.isEmpty || target.contains("#") {
+            try link.unwrap()
+        }
+    }
+
     // Remove permalink/headerlink anchors commonly added next to headings by
     // static site generators (MkDocs, Sphinx, Hugo, Jekyll, Docusaurus, etc.).
     // These typically render as "¶" or "#" and link back to the heading's anchor.

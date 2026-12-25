@@ -27,6 +27,8 @@ public struct SiteVerificationFeature {
         public let url: URL
         public let target: Target
         public var phase = Phase.checking
+        /// The site turned the page away, with nothing on it to complete.
+        public var isRefused = false
         /// Each attempt opens a page of its own: a capture leaves the last
         /// one holding the reader's copy of the article.
         public var attempt = 0
@@ -42,6 +44,7 @@ public struct SiteVerificationFeature {
         case pageFailed(String)
         /// The site let the user in and the page is on screen.
         case pagePassed(SiteVerificationPage)
+        case pageRefused
         case saveFailed(String)
         case saveFinished(SavedItem)
         case tryAgainTapped
@@ -104,11 +107,16 @@ public struct SiteVerificationFeature {
                     }
                 }
 
+            case .pageRefused:
+                state.isRefused = true
+                return .none
+
             case .saveFinished(let item):
                 return .send(.delegate(.saved(item)))
 
             case .tryAgainTapped:
                 state.phase = .checking
+                state.isRefused = false
                 state.attempt += 1
                 return .none
 

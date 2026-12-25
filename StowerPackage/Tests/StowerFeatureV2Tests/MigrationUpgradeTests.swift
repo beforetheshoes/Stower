@@ -12,7 +12,7 @@ struct MigrationUpgradeTests {
     func migrationsAreRegisteredInAStableOrder() {
         let names = StowerDatabase.makeMigrator().migrations
         #expect(names.first == "create-stower-v2-reader")
-        #expect(names.last == "add-library-sort-index")
+        #expect(names.suffix(2) == ["add-library-sort-index", "add-content-status-index"])
         #expect(Set(names).count == names.count)
     }
 
@@ -22,7 +22,7 @@ struct MigrationUpgradeTests {
         let migrator = StowerDatabase.makeMigrator()
 
         // A database as it stood before the newest migration, with content.
-        try migrator.migrate(queue, upTo: "add-progress-unit-count")
+        try migrator.migrate(queue, upTo: "add-library-sort-index")
         let liveID = UUID(1)
         let trashedID = UUID(2)
         try queue.write { db in
