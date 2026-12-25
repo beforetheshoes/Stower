@@ -281,7 +281,8 @@ struct SiteVerificationPageTests {
         let url = try await server.start()
         var remembered = [URL]()
         let page = SiteVerificationPage(url: url, dataStore: .nonPersistent()) { remembered.append($0) }
-        // As narrow as the phone it would be shown on.
+        // As narrow as the phone it would be shown on. A page this wide picks
+        // the small image, on a Retina display and on an ordinary one.
         page.webView.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
         let (events, continuation) = AsyncStream<SiteVerificationPage.Event>.makeStream()
         page.onEvent = { continuation.yield($0) }
@@ -416,7 +417,7 @@ private final class CheckedSiteServer: Sendable {
         <!doctype html><html><head><title>Behind the check</title>
         <meta name="viewport" content="width=device-width"></head><body>
         <article><h1>Behind the check</h1>\(paragraph)
-        <figure><img srcset="small.png 400w, large.png 4000w" sizes="100vw" alt="A mark"></figure>
+        <figure><img srcset="small.png 800w, large.png 4000w" sizes="100vw" alt="A mark"></figure>
         \(paragraph)\(paragraph)</article></body></html>
         """
 }

@@ -145,11 +145,14 @@ final class WebArticleCaptureSession {
         let session = WebArticleCaptureSession(webView: webView)
         webView.frame = captureViewport
         // The page chose its images for the window it was shown in. Setting
-        // the candidates again makes it choose for this one.
+        // the candidates again makes it choose for this one. They have to be
+        // cleared first: WebKit does nothing for a value that is the same.
         try await session.javascriptVoid("""
             (() => {
               for (const element of document.querySelectorAll('picture source[srcset], img[srcset]')) {
-                element.srcset = element.srcset;
+                const candidates = element.srcset;
+                element.srcset = '';
+                element.srcset = candidates;
               }
               return true;
             })()
