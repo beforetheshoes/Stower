@@ -493,16 +493,23 @@ final class WebArticleCaptureSession {
         }
     }
 
-    private func waitForDOMQuiet(maximum: Duration = .seconds(4)) async -> Bool {
+    /// Waits until the page stops changing. Returns false if it was still
+    /// changing when time ran out.
+    ///
+    /// A page that stands still but answers slowly, as every page does on a
+    /// busy device, gets until `slowest` to show it.
+    private func waitForDOMQuiet(maximum: Duration = .seconds(4), slowest: Duration = .seconds(20)) async -> Bool {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: maximum)
+        let start = clock.now
         var previous = ""
         var stableSamples = 0
-        while clock.now < deadline {
+        var isChanging = false
+        while clock.now < start.advanced(by: isChanging ? maximum : slowest) {
             let signature = (try? await javascriptString("""
                 (() => `${document.documentElement.outerHTML.length}:${document.images.length}:${document.querySelectorAll('*').length}`)()
                 """)) ?? ""
-            if signature == previous, !signature.isEmpty {
+            isChanging = signature.isEmpty || (!previous.isEmpty && signature != previous)
+            if !isChanging, !previous.isEmpty {
                 stableSamples += 1
                 if stableSamples >= 3 {
                     return true

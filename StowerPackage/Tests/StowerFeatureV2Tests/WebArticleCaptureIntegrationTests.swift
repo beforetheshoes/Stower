@@ -104,6 +104,62 @@ struct WebArticleCaptureIntegrationTests {
         #expect(originalText.contains("JavaScript-rendered article body"))
     }
 
+    private func pageOfText(script: String) -> LocalSite.Page {
+        let text = String(repeating: "<p>The surveyor cut a mark into the wall, and measured every height from it.</p>", count: 8)
+        return LocalSite.Page(
+            headers: ["Content-Type: text/html; charset=utf-8"],
+            body: """
+                <!doctype html><html><head><title>A busy page</title></head><body>
+                <article><h1>A busy page</h1>\(text)</article><script>\(script)</script></body></html>
+                """
+        )
+    }
+
+    /// On a busy device every question put to the page takes long to answer.
+    /// That says nothing about the page, which stands still.
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageThatAnswersSlowlyIsNotCalledUnfinished() async throws {
+        let page = pageOfText(script: """
+            const start = Date.now();
+            const timer = setInterval(() => {
+              const end = Date.now() + 1300;
+              while (Date.now() < end) {}
+              if (Date.now() - start > 9000) clearInterval(timer);
+            }, 1);
+            """)
+        let site = try LocalSite(["/": page])
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureClient.live.capture(address)
+        defer {
+            try? FileManager.default.removeItem(
+                at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+            )
+        }
+        #expect(captured.ingestion.processingError == nil)
+        #expect(captured.ingestion.processingState == .ready)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageThatNeverStopsChangingIsSavedAsUnfinished() async throws {
+        let page = pageOfText(script: """
+            setInterval(() => document.querySelector('article').append(document.createElement('hr')), 100);
+            """)
+        let site = try LocalSite(["/": page])
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureClient.live.capture(address)
+        defer {
+            try? FileManager.default.removeItem(
+                at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+            )
+        }
+        #expect(captured.ingestion.processingState == .partial)
+        #expect(captured.ingestion.processingError?.contains("kept changing") == true)
+    }
+
     @Test(.timeLimit(.minutes(2)))
     @MainActor
     func lazyImagesBelowTheFoldAreInBothArchives() async throws {
@@ -116,7 +172,7 @@ struct WebArticleCaptureIntegrationTests {
         let sourceURL = try #require(URL(string: "http://localhost:\(port)/"))
 
         let captured = try await WebArticleCaptureClient.live.capture(sourceURL)
-        #expect(captured.ingestion.processingState == .ready)
+        #expect(captured.ingestion.processingState == .ready, "\(captured.ingestion.processingError ?? "")")
 
         let itemID = UUID()
         defer { AssetArchiver.deleteArchive(for: itemID) }
