@@ -26,6 +26,10 @@ public struct StowerRepository: Sendable {
     ) async throws -> Void
     /// Where an item's local content stands, now and after every change.
     public var contentStatusUpdates: @Sendable (UUID) -> AsyncThrowingStream<ItemContentStatus, any Error>
+    /// The notice about an incomplete article that was closed on this device.
+    public var dismissedNotice: @Sendable (_ itemID: UUID) async throws -> String?
+    /// Remembers that the notice with this message was closed.
+    public var dismissNotice: @Sendable (_ itemID: UUID, _ message: String) async throws -> Void
     public var updateItemFromIngestion: @Sendable (UUID, IngestionResult) async throws -> SavedItem?
     public var hydrateItemContent: @Sendable (UUID, IngestionResult) async throws -> Void
     public var updateLocalContentStatus: @Sendable (UUID, String, String?) async throws -> Void
@@ -181,6 +185,8 @@ extension StowerRepository {
             createProvisionalItem: { _ in nil },
             markProvisionalCapture: { _, _ in },
             contentStatusUpdates: { _ in AsyncThrowingStream { $0.finish() } },
+            dismissedNotice: { _ in nil },
+            dismissNotice: { _, _ in },
             updateItemFromIngestion: { _, _ in nil },
             hydrateItemContent: { _, _ in },
             updateLocalContentStatus: { _, _, _ in },
@@ -345,6 +351,8 @@ extension StowerRepository {
             createProvisionalItem: cachedCreateProvisionalItem,
             markProvisionalCapture: _markProvisionalCapture(database: database),
             contentStatusUpdates: _contentStatusUpdates(database: database),
+            dismissedNotice: _dismissedNotice(database: database),
+            dismissNotice: _dismissNotice(database: database),
             updateItemFromIngestion: cachedUpdateFromIngestion,
             hydrateItemContent: cachedHydrateItemContent,
             updateLocalContentStatus: _updateLocalContentStatus(database: database),

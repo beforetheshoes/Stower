@@ -171,6 +171,7 @@ extension ReaderAppearanceSettings {
         let colorScheme = p.isDark ? "dark" : "light"
         let topInset = Int(max(0, insets.top.rounded()))
         let bottomInset = Int(max(0, insets.bottom.rounded()))
+        let noticeHeight = Int(max(0, insets.notice.rounded()))
         // Short lines set to both edges leave gaps as wide as words unless
         // long words can be divided.
         let hyphenation = justification == .justified
@@ -227,7 +228,7 @@ extension ReaderAppearanceSettings {
           scroll-padding-top: \(topInset + 8)px !important;
         }
         body {
-          padding: \(topInset + 20)px 20px \(bottomInset + 60)px 20px !important;
+          padding: \(topInset + noticeHeight + 20)px 20px \(bottomInset + 60)px 20px !important;
           box-sizing: border-box !important;
         }
         \(topFade)
@@ -360,17 +361,15 @@ extension ReaderJustification {
 public struct ReaderInsets: Equatable, Sendable {
     public var top: CGFloat
     public var bottom: CGFloat
+    /// Space left free above the article for a notice. It is part of the
+    /// page and scrolls with it, where the insets stay in place.
+    public var notice: CGFloat
 
-    public init(top: CGFloat, bottom: CGFloat) {
+    public init(top: CGFloat, bottom: CGFloat, notice: CGFloat = 0) {
         self.top = top
         self.bottom = bottom
+        self.notice = notice
     }
 
     public static let zero = ReaderInsets(top: 0, bottom: 0)
-
-    /// What is left for the page to leave clear when a notice sits above it:
-    /// the notice is already below the bar.
-    func below(notice: Bool) -> ReaderInsets {
-        notice ? ReaderInsets(top: 0, bottom: bottom) : self
-    }
 }

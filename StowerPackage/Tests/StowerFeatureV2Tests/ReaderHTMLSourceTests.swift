@@ -16,10 +16,13 @@ struct ReaderHTMLSourceTests {
     )
 
     @Test
-    func aNoticeAboveThePageLeavesNoGapForTheBar() {
-        let insets = ReaderInsets(top: 98, bottom: 34)
-        #expect(insets.below(notice: true) == ReaderInsets(top: 0, bottom: 34))
-        #expect(insets.below(notice: false) == insets)
+    func thePageLeavesRoomForANoticeThatScrollsWithIt() {
+        let css = ReaderAppearanceSettings()
+            .readerCSS(pageWidth: 390, insets: ReaderInsets(top: 98, bottom: 34, notice: 80))
+        #expect(css.contains("padding: 198px 20px 94px 20px"))
+        // What stays in place while the page scrolls is only the bar.
+        #expect(css.contains("scroll-padding-top: 106px"))
+        #expect(css.contains("height: 98px"))
     }
 
     @Test

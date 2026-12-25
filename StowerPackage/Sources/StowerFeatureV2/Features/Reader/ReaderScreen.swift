@@ -92,6 +92,7 @@ public struct ReaderScreen: View {
             // reader's chosen background (`store.appearance.backgroundColor`
             // on line 33) still shows through under it.
             .task(id: store.itemID) { store.send(.load) }
+            .alert($store.scope(state: \.alert, action: \.alert))
             .sheet(item: $store.scope(state: \.inlineEmbedURL, action: \.inlineEmbedURL)) { embedStore in
                 NavigationStack {
                     InlineEmbedScreen(store: embedStore)
@@ -371,6 +372,14 @@ public struct ReaderScreen: View {
             aiToolbarButton
         }
 
+        if store.notice != nil, visibleNotice == nil {
+            ToolbarItem(placement: .automatic) {
+                missingContentButton
+                    .help("Show what could not be saved with this article")
+            }
+            .visibilityPriority(.low)
+        }
+
         ToolbarSpacer(.fixed, placement: .automatic)
 
         // Group 4: presentation tweaks.
@@ -470,6 +479,10 @@ public struct ReaderScreen: View {
             Button("Refresh Reader View", systemImage: "arrow.clockwise") {
                 store.send(.retryExtractionTapped)
             }
+
+            if store.notice != nil {
+                missingContentButton
+            }
         }
     }
 
@@ -513,10 +526,7 @@ public struct ReaderScreen: View {
             DelayedProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let item = store.item, hasRenderableContent(for: item) {
-            VStack(spacing: 0) {
-                if item.processingState == .partial {
-                    partialCaptureBanner(for: item)
-                }
+            ZStack(alignment: .top) {
                 ReaderWebView(
                     source: { htmlSource(for: item) },
                     sourceURL: item.sourceURL,
@@ -525,7 +535,7 @@ public struct ReaderScreen: View {
                     appearance: store.appearance,
                     fontScale: readerFontScale,
                     viewportWidth: store.viewportWidth,
-                    insets: pageInsets(for: item),
+                    insets: pageInsets,
                     isWebViewFormat: store.effectiveRenderFormat == .webView,
                     usesNativeCapture: item.captureVersion > 0,
                     highlightedBlockIndex: store.speech.currentBlockIndex,
@@ -539,10 +549,24 @@ public struct ReaderScreen: View {
                     onContentTap: {
                         handleContentTap()
                     },
+                    onScroll: { session.pageScrolled(to: $0) },
                     onUnreadable: store.renderModeOverride == nil
                         ? { store.send(.originalPageUnreadable) }
                         : nil
                 )
+                if let notice = visibleNotice {
+                    ReaderNoticeView(
+                        message: notice.message,
+                        appearance: store.appearance,
+                        session: session,
+                        onDismiss: { store.send(.noticeCloseButtonTapped) },
+                        onRefresh: { store.send(.retryExtractionTapped) }
+                    )
+                    // Placed like the page, by the insets measured with the
+                    // bar showing, so hiding the bar moves neither.
+                    .padding(.top, readerInsets.top)
+                    .ignoresSafeArea(edges: .top)
+                }
             }
         } else if store.isLoading {
             // Nothing but the themed background while the document loads;
@@ -588,32 +612,19 @@ public struct ReaderScreen: View {
         return store.document != nil
     }
 
-    private func partialCaptureWarning(for item: SavedItem) -> String {
-        let warnings = ArticleCapturePackage.metadata(for: item.id)?.warnings ?? []
-        guard warnings.isEmpty else { return warnings.joined(separator: " ") }
-        // No package at all: the text was saved but the capture failed.
-        return item.processingError ?? "Some article media could not be saved for offline use."
+    /// The notice to show above the article. An original page is shown as its
+    /// site made it, with no room for one; the menu still has it.
+    private var visibleNotice: ReaderNotice? {
+        guard store.effectiveRenderFormat != .webView,
+              let notice = store.notice, !notice.isDismissed
+        else { return nil }
+        return notice
     }
 
-    private func partialCaptureBanner(for item: SavedItem) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(store.appearance.palette.warning)
-                .accessibilityHidden(true)
-            Text(partialCaptureWarning(for: item))
-                .font(.footnote)
-                .foregroundStyle(store.appearance.secondaryTextColor)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            CopyButton(text: partialCaptureWarning(for: item), style: .compact)
-            Button("Refresh") {
-                store.send(.retryExtractionTapped)
-            }
-            .buttonStyle(.bordered)
+    private var missingContentButton: some View {
+        Button("What’s Missing", systemImage: "exclamationmark.triangle") {
+            store.send(.missingContentButtonTapped)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(store.appearance.palette.warning.opacity(0.12))
     }
 
     /// Toolbar button that flips between the interactive (archive/WebView)
@@ -657,13 +668,15 @@ public struct ReaderScreen: View {
                 pageWidth: CGFloat(store.viewportWidth ?? 0),
                 fontScale: readerFontScale,
                 restoreBlockIndex: item.lastReadBlockIndex,
-                insets: pageInsets(for: item)
+                insets: pageInsets
             )
         )
     }
 
-    private func pageInsets(for item: SavedItem) -> ReaderInsets {
-        readerInsets.below(notice: item.processingState == .partial)
+    private var pageInsets: ReaderInsets {
+        var insets = readerInsets
+        if visibleNotice != nil { insets.notice = session.noticeHeight }
+        return insets
     }
 
     private func contentReloadToken(for item: SavedItem) -> Int {

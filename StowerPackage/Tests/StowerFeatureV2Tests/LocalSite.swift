@@ -10,6 +10,8 @@ final class LocalSite: Sendable {
         var status = "200 OK"
         var headers = [String]()
         var body = ""
+        /// Sends what there is and never says that it was all.
+        var isHeldOpen: Bool = false
     }
 
     let requests = LockIsolated<[String]>([])
@@ -57,12 +59,12 @@ final class LocalSite: Sendable {
         let head = [
             "HTTP/1.1 \(page.status)",
             "Content-Type: text/html; charset=utf-8",
-            "Content-Length: \(body.count)",
+            "Content-Length: \(body.count + (page.isHeldOpen ? 1000 : 0))",
             "Connection: close",
         ] + page.headers + ["", ""]
         connection.send(
             content: Data(head.joined(separator: "\r\n").utf8) + body,
-            completion: .contentProcessed { _ in connection.cancel() }
+            completion: .contentProcessed { _ in if !page.isHeldOpen { connection.cancel() } }
         )
     }
 }
