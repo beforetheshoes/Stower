@@ -19,6 +19,22 @@ struct HTMLSanitizerDedupeTests {
         #expect(mediaIdentity("https://one.example.com/a.jpg") != mediaIdentity("https://two.example.com/a.jpg"))
     }
 
+    /// WordPress serves a site's own files from its image service, with the
+    /// site's address first in the path.
+    @Test(arguments: ["i0.wp.com", "i1.wp.com", "i2.wp.com", "i3.wp.com", "I0.WP.com"])
+    func aPhotoOnTheWordPressImageServiceIsTheSitesOwn(host: String) {
+        let served = "https://\(host)/www.example.com/uploads/lead-scaled.jpg"
+        #expect(mediaIdentity(served + "?w=780&ssl=1") == mediaIdentity("https://www.example.com/uploads/lead-scaled.jpg"))
+        #expect(mediaIdentity(served) != mediaIdentity("https://www.example.com/uploads/other-scaled.jpg"))
+        #expect(mediaIdentity(served) != mediaIdentity("https://other.example.com/uploads/lead-scaled.jpg"))
+        #expect(mediaIdentity(served) != mediaIdentity("https://\(host)/other.example.com/uploads/lead-scaled.jpg"))
+    }
+
+    @Test(arguments: ["i4.wp.com", "s0.wp.com", "i0.wp.com.example.net", "cdn.example.net"])
+    func otherHostsKeepTheirOwnPhotos(host: String) {
+        #expect(mediaIdentity("https://\(host)/www.example.com/lead.jpg") != mediaIdentity("https://www.example.com/lead.jpg"))
+    }
+
     @Test
     func mediaIdentityFallsBackToTheWholeStringWhenThereIsNoHostOrPath() {
         #expect(mediaIdentity("not a url") == "not a url")
