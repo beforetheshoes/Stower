@@ -51,6 +51,12 @@ private final class ReaderWebViewSession {
         page = nil
     }
 
+    /// Starts the video the reader tapped, now that its player is ready.
+    func playVideo() {
+        guard let page else { return }
+        Task { await ReaderVideoCard.play(on: page) }
+    }
+
     /// Forwards a position report from the page's runtime, ignoring reports
     /// from a page that is no longer this session's.
     func reportProgress(_ report: ReaderProgressReport) {
@@ -275,6 +281,7 @@ public struct ReaderWebView: View {
             // Captured articles carry no runtime of their own.
             await ReaderWebPageFactory.installReaderRuntime(on: page)
             await ReaderWebPageFactory.installProgressReporter(on: page)
+            await ReaderWebPageFactory.installVideoCards(on: page)
         }
         if isWebViewFormat {
             await ReaderWebPageFactory.installHorizontalScrollLock(on: page)
@@ -344,6 +351,7 @@ public struct ReaderWebView: View {
                 openInlineEmbed: { openEmbed($0) },
                 toggleChrome: { toggleChrome() },
                 reportProgress: { [session] report in session.reportProgress(report) },
+                playVideo: { [session] in session.playVideo() },
                 runsPageScripts: runsPageScripts
             )
         }
@@ -362,7 +370,10 @@ public struct ReaderWebView: View {
             }
             if let unpacked, let handler = ReaderPagePool.shared.captureHandler(for: newPage) {
                 handler.serve(unpacked.resources)
-                await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: baseURL), for: loadKey)
+                // Every address in the page is already a full one, so where
+                // it is loaded matters only to a player.
+                let pageURL = ReaderVideoCard.isPresent(in: unpacked.html) ? ReaderVideoCard.pageURL : baseURL
+                await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: pageURL), for: loadKey)
             } else {
                 await show(
                     newPage,
@@ -392,21 +403,16 @@ public struct ReaderWebView: View {
             session.archiveServer = server
             await show(newPage, loading: newPage.load(URLRequest(url: loadURL)), for: loadKey)
         } else {
-            // Structured / HTML-fallback path.
-            //
-            // YouTube-card documents contain an iframe that loads
-            // youtube-nocookie.com/embed/…. If we hand WKWebView the HTML
-            // via `load(html:baseURL:)` with the item's sourceURL as the
-            // base, the document's origin becomes youtube.com — and
-            // YouTube's embed player rejects what then looks like a
-            // youtube.com page embedding its own videos (error 152-4).
-            // Serving the HTML through the same `LocalArchiveServer` used
-            // for archived pages gives the document a legitimate
-            // `http://localhost:PORT` origin, and the embed player
-            // accepts it. Non-YouTube structured articles go through the
-            // same path too for consistency — the server startup cost is
-            // ~10ms, well below perceivable latency.
-            if let (loadURL, server) = await Self.prepareStructuredServer(
+            // Structured / HTML-fallback path. Served by `LocalArchiveServer`
+            // because the pictures of a PDF or a book are files next to the
+            // page; the startup cost is ~10ms, well below perceivable latency.
+            // A page with a video on it has no such files, and has to be at
+            // an address of its own for the player.
+            if ReaderVideoCard.isPresent(in: currentHTML) {
+                let newPage = makePage()
+                let navigation = newPage.load(html: currentHTML, baseURL: ReaderVideoCard.pageURL)
+                await show(newPage, loading: navigation, for: loadKey)
+            } else if let (loadURL, server) = await Self.prepareStructuredServer(
                 html: currentHTML,
                 itemID: currentItemID
             ) {
@@ -420,9 +426,8 @@ public struct ReaderWebView: View {
             } else {
                 guard Task.isCancelled == false, session.loadKey == loadKey else { return }
                 // Fallback: if the scratch dir write or server start fails,
-                // fall back to the original in-memory load so the reader
-                // still shows content (the only thing we lose is YouTube
-                // embed playback on that particular open).
+                // fall back to an in-memory load so the reader still shows
+                // content.
                 let base = currentSourceURL.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
                 let newPage = makePage()
                 await show(newPage, loading: newPage.load(html: currentHTML, baseURL: base), for: loadKey)

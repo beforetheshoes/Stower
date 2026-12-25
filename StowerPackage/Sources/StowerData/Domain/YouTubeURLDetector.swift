@@ -59,6 +59,9 @@ public enum YouTubeURLDetector {
             if pathComponents.first == "embed" || pathComponents.first == "v",
                pathComponents.count >= 2 {
                 let id = pathComponents[1]
+                // A playlist's or a channel's player, whose names happen to
+                // be as long as a video's.
+                guard id != "videoseries", id != "live_stream" else { return nil }
                 return isValidVideoID(id) ? Match(videoID: id, form: .embed) : nil
             }
             return nil
@@ -105,6 +108,22 @@ public enum YouTubeURLDetector {
     /// Used as the iframe `src` at render time.
     public static func embedURL(forID id: String) -> URL {
         URL(string: "https://www.youtube-nocookie.com/embed/\(id)")!
+    }
+
+    /// How far into the video a link starts: `start=90`, `t=90`, `t=1m30s`.
+    public static func startSeconds(in url: URL) -> Int? {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let value = items.first(where: { $0.name == "start" || $0.name == "t" })?.value?.lowercased(),
+              let time = value.wholeMatch(of: /(?:(\d{1,2})h)?(?:(\d{1,4})m)?(?:(\d{1,6})s?)?/)
+        else { return nil }
+        let parts = [time.output.1, time.output.2, time.output.3].map { $0.flatMap { Int($0) } ?? 0 }
+        let seconds = parts[0] * 3600 + parts[1] * 60 + parts[2]
+        return seconds > 0 ? seconds : nil
+    }
+
+    /// The largest thumbnail, which only videos uploaded in HD have.
+    public static func largeThumbnailURL(forID id: String) -> URL {
+        URL(string: "https://i.ytimg.com/vi/\(id)/maxresdefault.jpg")!
     }
 
     /// A best-effort fallback thumbnail URL used when oEmbed fails to return

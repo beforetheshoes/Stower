@@ -235,6 +235,8 @@ final class WebArticleCaptureSession {
         indexed.processingError = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         indexed.sourceHTML = renderedHTML
 
+        let readerHTML = extraction.readerHTML
+        async let posters: Void = ReaderVideoPoster.live.save(forVideosIn: readerHTML)
         do {
             try await navigator.load(timeout: .seconds(15)) {
                 self.webView.loadHTMLString(extraction.readerHTML, baseURL: finalURL)
@@ -253,6 +255,7 @@ final class WebArticleCaptureSession {
             warnings.append("Some images had not finished loading when the page was saved.")
         }
         let readerArchive = try await archiver.archive()
+        await posters
         let captureID = UUID()
         let artifact = try await ArticleCapturePackage.stageFitting(
             captureID: captureID,
