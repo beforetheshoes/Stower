@@ -15,7 +15,8 @@ enum LeadPhoto {
         return hero
     }
 
-    /// Whether the article has the photo near its top. The same picture is
+    /// Whether the article has the photo near its top, with no more than a
+    /// screen or two of text above it. The same picture is
     /// often stored a second time for sharing, under another name, so a
     /// large picture with no more than a line or two above it counts too.
     private static func opens(_ document: ReaderDocument, with hero: String) -> Bool {
@@ -23,7 +24,8 @@ enum LeadPhoto {
         let name = fileName(hero)
         var paragraphs = 0
         var isAtTop = true
-        for block in document.blocks.prefix(8) {
+        var textAbove = 0
+        for block in document.blocks.prefix(8) where textAbove <= 1200 {
             switch block {
             case .figure(let media):
                 let isSamePhoto = mediaIdentity(media.sourceURL) == identity || fileName(media.sourceURL) == name
@@ -34,7 +36,14 @@ enum LeadPhoto {
                 break
             case .paragraph(let inlines):
                 paragraphs += 1
-                if paragraphs > 1 || inlineText(inlines).count > 200 { isAtTop = false }
+                textAbove += inlineText(inlines).count
+                if paragraphs > 1 || textAbove > 200 { isAtTop = false }
+            case .list(_, let items):
+                textAbove += items.reduce(0) { $0 + inlineText($1).count }
+                isAtTop = false
+            case .blockquote(let inlines), .callout(_, let inlines):
+                textAbove += inlineText(inlines).count
+                isAtTop = false
             default:
                 isAtTop = false
             }

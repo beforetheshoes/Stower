@@ -61,6 +61,15 @@ struct LeadPhotoTests {
         #expect(LeadPhoto.address(Self.hero, above: small) == Self.hero)
     }
 
+    /// A list is one block however long it is, so the same photo further
+    /// down can be few blocks and many screens away.
+    @Test
+    func aPhotoFarBelowTheTopDoesNotCount() {
+        let list = ReaderBlock.list(ordered: false, items: Array(repeating: [.text(Self.prose)], count: 8))
+        let article = document([.paragraph([.text("Kicker")]), list, figure(Self.hero), .paragraph([.text(Self.prose)])])
+        #expect(LeadPhoto.address(Self.hero, above: article) == Self.hero)
+    }
+
     @Test(arguments: [
         nil, "", "file:///tmp/lead.jpg", "https://www.example.com/site-logo.png", "https://www.example.com/favicon.png",
     ])
