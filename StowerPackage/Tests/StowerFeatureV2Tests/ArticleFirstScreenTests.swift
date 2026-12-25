@@ -317,6 +317,7 @@ struct ArticleFirstScreenTests {
 
     @Test(arguments: [
         "<div class='insert-post-ads'><span>Article continues after advertisement</span></div>",
+        "<div class='teads-inread'><div><div class='teads-ui-components-label'>ADVERTISING</div><div class='teads-player'></div></div></div>",
         "<div class='gated-content-cta'><h2>Join All Access to unlock our archive</h2><p>Get access to everything we have ever published, plus exclusive features, with a subscription to the site.</p></div>",
         "<div data-audience='non-subscriber'>Meet <a href='/workshops'>our workshops</a> on design.</div>",
         "<div class='author__desc'><h4>About The Author</h4><p>Ada Byron is a researcher and the author of several books. <a href='/author/ada'>More about Ada</a></p></div>",

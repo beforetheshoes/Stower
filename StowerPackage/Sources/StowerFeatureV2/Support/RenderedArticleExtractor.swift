@@ -68,6 +68,7 @@ enum RenderedArticleExtractor {
         "nav", "footer", "aside[role=navigation]", "form", "button", "input", "select", "textarea",
         "[hidden]", "[aria-hidden=true]", "[inert]", "[role=navigation]", "[role=dialog]",
         ".ad", ".ads", ".advert", ".advertisement", "[class*=advert]", "[id*=advert]",
+        "[class^=teads-]",
         "[class*=newsletter]", "[id*=newsletter]", "[class*=subscribe]", "[id*=subscribe]",
         "[class*=recommend]", "[id*=recommend]", "[class*=related]", "[id*=related]",
         "[class*=comment]", "[id*=comment]", "[class*=share]", "[id*=share]",
