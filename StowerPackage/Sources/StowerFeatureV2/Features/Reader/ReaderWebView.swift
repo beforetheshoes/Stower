@@ -19,6 +19,10 @@ private final class ReaderWebViewSession {
     /// loads; a later appearance update re-asks only while it is false.
     var hasArchive = false
     var hasRestoredPosition = false
+    /// The latest insets and width, for the end of a load: the view that
+    /// started it was made before either had been measured.
+    var insets: ReaderInsets = .zero
+    var viewportWidth: Double?
     /// False until the page has loaded and its position is restored. The
     /// web view stays invisible (the themed background shows) until then, so
     /// the reader never paints a blank page or a mid-load jump.
@@ -216,13 +220,15 @@ public struct ReaderWebView: View {
         .onChange(of: appearance) { _, newAppearance in
             updateCSS(newAppearance)
         }
-        .onChange(of: viewportWidth) { _, _ in
+        .onChange(of: viewportWidth, initial: true) { _, newWidth in
+            session.viewportWidth = newWidth
             updateCSS(appearance)
         }
         .onChange(of: fontScale) { _, _ in
             updateCSS(appearance)
         }
-        .onChange(of: insets) { _, _ in
+        .onChange(of: insets, initial: true) { _, newInsets in
+            session.insets = newInsets
             updateCSS(appearance)
         }
         .onChange(of: session.page?.isLoading) { _, isLoading in
@@ -597,9 +603,9 @@ public struct ReaderWebView: View {
         }
 
         return appearance.readerCSS(
-            pageWidth: CGFloat(viewportWidth ?? 0),
+            pageWidth: CGFloat(session.viewportWidth ?? 0),
             fontScale: fontScale,
-            insets: insets
+            insets: session.insets
         )
     }
 

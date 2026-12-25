@@ -171,6 +171,14 @@ extension ReaderAppearanceSettings {
         let colorScheme = p.isDark ? "dark" : "light"
         let topInset = Int(max(0, insets.top.rounded()))
         let bottomInset = Int(max(0, insets.bottom.rounded()))
+        // Short lines set to both edges leave gaps as wide as words unless
+        // long words can be divided.
+        let hyphenation = justification == .justified
+            ? """
+            p, li, blockquote, dd { -webkit-hyphens: auto; hyphens: auto; }
+            h1, h2, h3, h4, h5, h6, figcaption, .stower-header p, .stower-caption, td, th, pre, code { text-align: left; -webkit-hyphens: manual; hyphens: manual; }
+            """
+            : ""
         let topFade = topInset > 0
             ? """
             body::before {
@@ -223,6 +231,7 @@ extension ReaderAppearanceSettings {
           box-sizing: border-box !important;
         }
         \(topFade)
+        \(hyphenation)
         /* Two container shapes reach this stylesheet: `.stower-article` from
            ReaderDocumentHTMLBuilder, and `#stower-reader-document` from a
            native web capture. This CSS replaces whatever the page shipped
@@ -246,6 +255,7 @@ extension ReaderAppearanceSettings {
           font-size: 0.85em;
           opacity: 0.72;
           text-align: center;
+          line-height: 1.45;
           margin-top: 0.5em;
         }
         video, picture { max-width: 100% !important; height: auto !important; }
@@ -266,9 +276,29 @@ extension ReaderAppearanceSettings {
           font-style: italic;
         }
         hr { border: none; border-top: 1px solid var(--stower-ui); margin: 2em 0; }
-        h1, h2, h3, h4, h5, h6 { color: var(--stower-tx) !important; }
-        h1 { border-bottom: 1px solid var(--stower-ui); padding-bottom: 0.25em; }
-        h2 { border-bottom: 1px solid var(--stower-ui); padding-bottom: 0.2em; }
+        h1, h2, h3, h4, h5, h6 { color: var(--stower-tx) !important; line-height: 1.25; text-align: left; text-wrap: pretty; margin: 1.7em 0 0.5em; }
+        h1 { font-size: 1.7em; line-height: 1.18; }
+        h2 { font-size: 1.4em; }
+        h3 { font-size: 1.2em; }
+        h4, h5, h6 { font-size: 1.05em; }
+        /* Many sites link each heading to itself. */
+        h2 a, h3 a, h4 a, h5 a, h6 a { color: inherit !important; text-decoration: none; }
+        /* The header of a captured article. */
+        #stower-reader-document .stower-header { margin-bottom: 1.8em; padding-bottom: 1.1em; border-bottom: 1px solid var(--stower-ui); }
+        #stower-reader-document .stower-header h1 { margin: 0 0 0.4em; }
+        #stower-reader-document .stower-header p { margin: 0; line-height: 1.45; text-align: left; }
+        #stower-reader-document .stower-header .stower-site { font-size: 0.8em; font-weight: 600; color: var(--stower-primary); margin-bottom: 0.6em; }
+        #stower-reader-document .stower-header .stower-deck { font-size: 1.1em; color: var(--stower-tx2); margin-bottom: 0.8em; }
+        #stower-reader-document .stower-header .stower-meta { font-size: 0.8em; color: var(--stower-tx2); }
+        .stower-caption { font-size: 0.85em; line-height: 1.45; opacity: 0.72; text-align: center; margin: 0.5em 0 1.6em; }
+        .stower-caption + .stower-caption, :has(.stower-caption) + .stower-caption { margin-top: -1.2em; }
+        .stower-credit { display: block; }
+        pre code { padding: 0; }
+        /* A footnote number must not push its line away from the others. */
+        sup, sub { font-size: 0.72em; line-height: 0; }
+        .stower-embed-launcher { padding: 0.9em 1em; border: 1px solid var(--stower-ui); border-radius: 8px; }
+        table[class*=equation], [class*=equation] table { margin: 1em 0; }
+        [class*=equation] td, table[class*=equation] td { border: none; }
         img { max-width: 100% !important; height: auto !important; border-radius: 8px; }
         table { width: 100% !important; border-collapse: collapse; }
         td, th { border: 1px solid var(--stower-ui); padding: 6px 10px; color: var(--stower-tx); }
@@ -283,7 +313,8 @@ extension ReaderAppearanceSettings {
     private var cssFont: String {
         switch fontStyle {
         case .newYork:
-            return "'New York'"
+            // The system serif has no family name WebKit will look up.
+            return "ui-serif, 'New York'"
         case .timesNewRoman:
             return "'Times New Roman'"
         case .helveticaNeue:

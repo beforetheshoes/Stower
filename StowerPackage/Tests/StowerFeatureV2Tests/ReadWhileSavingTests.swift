@@ -336,7 +336,8 @@ struct ReadWhileSavingTests {
         let opening = "If you collected lists of techniques for doing great work in a lot of different fields, what would the intersection look like?"
         let article = "\(opening) I decided to find out by making it. Partly my goal was to create a guide."
         #expect(RenderedArticleExtractor.repeatsOpening(opening, of: article))
-        #expect(RenderedArticleExtractor.repeatsOpening("  If you collected  lists of techniques for doing great work…", of: article) == false)
+        // Cut short with an ellipsis, it is still the opening.
+        #expect(RenderedArticleExtractor.repeatsOpening("  If you collected  lists of techniques for doing great work…", of: article))
         #expect(RenderedArticleExtractor.repeatsOpening("A summary written by an editor, saying what the piece is about.", of: article) == false)
         // Too short to tell apart from a coincidence.
         #expect(RenderedArticleExtractor.repeatsOpening("If you", of: article) == false)

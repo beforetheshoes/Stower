@@ -45,6 +45,21 @@ struct ReaderPositionHoldTests {
         #expect(top != 12)
     }
 
+    /// The address of a note is on the article's website, so following the
+    /// link as a link would leave the app.
+    @Test
+    func aTappedFootnoteScrollsToItsNote() async throws {
+        let page = try await loadedPage(ending: "<p id=\"n&#246;te\" data-block-index=\"40\" style=\"height:900px\">Note</p>")
+        let followed = try await page.callJavaScript("""
+            const link = document.createElement('a');
+            link.href = '#n%C3%B6te';
+            document.body.prepend(link);
+            return link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            """) as? Bool
+        #expect(followed == false)
+        #expect(await settledTopBlock(on: page, expecting: 40) == 40)
+    }
+
     /// Find in page and a tap on the status bar scroll the page without
     /// any event on it that says the reader asked.
     @Test
@@ -73,14 +88,14 @@ struct ReaderPositionHoldTests {
         #expect(await settledTopBlock(on: page, expecting: 12) == 12)
     }
 
-    private func loadedPage() async throws -> WebPage {
+    private func loadedPage(ending: String = "") async throws -> WebPage {
         let blocks = (0..<40)
             .map { "<p data-block-index=\"\($0)\" style=\"height:300px;margin:0\">Block \($0)</p>" }
             .joined()
         let html = """
             <!doctype html><html><head><meta name="viewport" content="width=device-width">
             <style>html,body{margin:0}</style></head>
-            <body>\(blocks)</body></html>
+            <body>\(blocks)\(ending)</body></html>
             """
         let page = WebPage()
         for try await event in page.load(

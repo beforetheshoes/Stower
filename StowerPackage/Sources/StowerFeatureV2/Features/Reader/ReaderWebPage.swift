@@ -427,6 +427,19 @@ enum ReaderWebPageFactory {
                 }
                 return -1;
               };
+              // A link to a note further down belongs to the page, whose
+              // address is a website: followed as a link, it leaves the app.
+              document.addEventListener('click', function(e) {
+                const link = e.target.closest ? e.target.closest('a[href^="#"]') : null;
+                if (!link) return;
+                const name = link.getAttribute('href').slice(1);
+                let target = document.getElementById(name);
+                try { target = target || document.getElementById(decodeURIComponent(name)); } catch (_) {}
+                if (!target) return;
+                e.preventDefault();
+                if (typeof window.stowerReleaseAnchor === 'function') window.stowerReleaseAnchor();
+                target.scrollIntoView({behavior:'auto',block:'start'});
+              });
             })();
             """
         _ = try? await page.callJavaScript(script)
