@@ -260,8 +260,8 @@ extension ReaderAppearanceSettings {
         }
         video, picture { max-width: 100% !important; height: auto !important; }
         /* Wide tables and long code lines scroll inside their own box rather
-           than forcing the whole document sideways. */
-        table { display: block; overflow-x: auto; }
+           than forcing the whole document sideways, or breaking words. */
+        table { display: block; overflow-x: auto; word-break: normal; }
         pre { white-space: pre; }
         a { color: var(--stower-primary) !important; text-decoration-color: color-mix(in srgb, var(--stower-primary) 45%, transparent); }
         a:hover { color: var(--stower-primary-muted) !important; }
