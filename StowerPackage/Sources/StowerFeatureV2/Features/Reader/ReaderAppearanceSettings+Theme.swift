@@ -290,6 +290,7 @@ extension ReaderAppearanceSettings {
         #stower-reader-document .stower-header .stower-site { font-size: 0.8em; font-weight: 600; color: var(--stower-primary); margin-bottom: 0.6em; }
         #stower-reader-document .stower-header .stower-deck { font-size: 1.1em; color: var(--stower-tx2); margin-bottom: 0.8em; }
         #stower-reader-document .stower-header .stower-meta { font-size: 0.8em; color: var(--stower-tx2); }
+        #stower-reader-document .stower-header .stower-hero { display: block; width: 100%; max-height: 400px; object-fit: cover; border-radius: 14px; margin: 1em 0 0; }
         .stower-caption { font-size: 0.85em; line-height: 1.45; opacity: 0.72; text-align: center; margin: 0.5em 0 1.6em; }
         .stower-caption + .stower-caption, :has(.stower-caption) + .stower-caption { margin-top: -1.2em; }
         .stower-credit { display: block; }
