@@ -17,6 +17,7 @@ struct CopyPolicyTests {
         let bannedTerms = ["backlog", "behind", "overdue", "catching up"]
         let files = try FileManager.default.subpathsOfDirectory(atPath: sources.path)
             .filter { $0.hasSuffix(".swift") }
+        try #require(!files.isEmpty, "No source files found in \(sources.path)")
 
         for relativePath in files {
             let url = sources.appendingPathComponent(relativePath)
