@@ -123,6 +123,55 @@ struct LeadPhotoCaptureTests {
     }
 }
 
+/// The page shown while an article is saved.
+@MainActor
+struct LeadPhotoEarlyPageTests {
+    @Test(.timeLimit(.minutes(1)))
+    func aPhotoThatFailsToLoadOnceIsAskedForAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("early-photo-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = LocalArchiveServer(archiveDir: folder, articlePath: "/", originURL: nil)
+        let port = try await server.start()
+        defer { server.stop() }
+        let item = SavedItem(
+            title: "Levels",
+            content: "Body",
+            sourceURL: "http://localhost:\(port)/",
+            renderFormat: .structuredV1,
+            heroImageURL: "http://localhost:\(port)/lead.svg"
+        )
+        let html = ReaderDocumentHTMLBuilder.buildReaderHTML(
+            item: item,
+            document: ReaderDocument(title: item.title, blocks: [.paragraph([.text("Body")])]),
+            appearance: ReaderAppearanceSettings()
+        )
+        // Takes the links the page follows, which would otherwise go to macOS.
+        let page = ReaderWebPageFactory.makePage { _ in }
+        for try await event in page.load(html: html, baseURL: try #require(URL(string: "http://localhost:\(port)/")))
+        where event == .finished {
+            break
+        }
+        let photo = "document.querySelector('.stower-hero')"
+        let hasFailed = try await waits(for: "\(photo) === null || (\(photo).complete && \(photo).naturalWidth === 0)", on: page)
+        #expect(hasFailed)
+        try Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"800\"/>".utf8)
+            .write(to: folder.appendingPathComponent("lead.svg"))
+        let isShown = try await waits(for: "\(photo) !== null && \(photo).naturalWidth === 1200", on: page)
+        #expect(isShown)
+    }
+
+    private func waits(for condition: String, on page: WebPage) async throws -> Bool {
+        for _ in 0 ..< 60 {
+            if try await page.callJavaScript("return \(condition);") as? Bool == true {
+                return true
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+}
+
 /// What is being read stays on screen until what replaces it is ready.
 @MainActor
 struct ReaderPageSwapTests {

@@ -881,7 +881,11 @@ public enum ReaderDocumentHTMLBuilder {
         function retry() {
           if (hasFailed) { hero.remove(); return; }
           hasFailed = true;
-          setTimeout(function() { hero.src = hero.src; }, 1500);
+          // Until the image lets go of the failed load, asking for the same
+          // address again only gets that failure back.
+          var source = hero.src;
+          hero.removeAttribute('src');
+          setTimeout(function() { hero.src = source; }, 1500);
         }
         hero.addEventListener('load', check);
         hero.addEventListener('error', retry);
