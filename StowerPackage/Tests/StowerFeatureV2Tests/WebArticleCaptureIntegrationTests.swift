@@ -141,6 +141,34 @@ struct WebArticleCaptureIntegrationTests {
         #expect(captured.ingestion.processingState == .ready)
     }
 
+    /// Ads bring in one script after another, each in a frame nobody sees.
+    /// The article was finished long before.
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageWhoseAdsKeepLoadingIsNotCalledUnfinished() async throws {
+        let page = pageOfText(script: """
+            setInterval(() => {
+              const script = document.createElement('script');
+              script.textContent = 'window.ad = ' + Date.now();
+              document.head.append(script);
+              const frame = document.createElement('iframe');
+              frame.style.display = 'none';
+              document.body.append(frame);
+            }, 100);
+            """)
+        let site = try LocalSite(["/": page])
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureClient.live.capture(address)
+        defer {
+            try? FileManager.default.removeItem(
+                at: captured.artifact.stagedPackageURL.deletingLastPathComponent()
+            )
+        }
+        #expect(captured.ingestion.processingError == nil)
+        #expect(captured.ingestion.processingState == .ready)
+    }
+
     @Test(.timeLimit(.minutes(2)))
     @MainActor
     func aPageThatNeverStopsChangingIsSavedAsUnfinished() async throws {

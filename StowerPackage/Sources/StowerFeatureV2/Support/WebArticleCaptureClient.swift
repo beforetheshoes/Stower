@@ -67,6 +67,21 @@ enum WebCaptureDOMProbe {
         })()
         """
 
+    /// Changes when something that can be read or seen is added to the page.
+    /// Scripts and frames are not: on a page with ads, they never stop
+    /// arriving.
+    static let visibleContentJavaScript = """
+        (() => {
+          const body = document.body;
+          if (!body) return '';
+          const unseen = 'script, style, link, meta, noscript, template, iframe';
+          const elements = body.querySelectorAll(`*:not(${unseen})`).length;
+          const markup = [...body.querySelectorAll(unseen)].reduce((sum, el) => sum + el.textContent.length, 0);
+          const sources = [...document.images].reduce((sum, image) => sum + (image.currentSrc || image.src).length, 0);
+          return `${elements}:${body.textContent.length - markup}:${document.images.length}:${sources}`;
+        })()
+        """
+
     static func containsUsableText(_ text: String?) -> Bool {
         guard let text else { return false }
         return text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40
@@ -505,9 +520,7 @@ final class WebArticleCaptureSession {
         var stableSamples = 0
         var isChanging = false
         while clock.now < start.advanced(by: isChanging ? maximum : slowest) {
-            let signature = (try? await javascriptString("""
-                (() => `${document.documentElement.outerHTML.length}:${document.images.length}:${document.querySelectorAll('*').length}`)()
-                """)) ?? ""
+            let signature = (try? await javascriptString(WebCaptureDOMProbe.visibleContentJavaScript)) ?? ""
             isChanging = signature.isEmpty || (!previous.isEmpty && signature != previous)
             if !isChanging, !previous.isEmpty {
                 stableSamples += 1
