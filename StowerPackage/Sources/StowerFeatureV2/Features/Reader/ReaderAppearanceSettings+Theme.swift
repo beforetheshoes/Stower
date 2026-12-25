@@ -366,4 +366,10 @@ public struct ReaderInsets: Equatable, Sendable {
     }
 
     public static let zero = ReaderInsets(top: 0, bottom: 0)
+
+    /// What is left for the page to leave clear when a notice sits above it:
+    /// the notice is already below the bar.
+    func below(notice: Bool) -> ReaderInsets {
+        notice ? ReaderInsets(top: 0, bottom: bottom) : self
+    }
 }
