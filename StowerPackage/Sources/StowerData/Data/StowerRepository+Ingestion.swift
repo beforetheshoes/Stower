@@ -153,7 +153,11 @@ extension StowerRepository {
                     .find(id)
                     .update {
                         $0.localStatus = status
-                        $0.localError = #bind(message)
+                        // While it downloads, an incomplete article keeps
+                        // what it is missing, in case the app quits first.
+                        if status != "downloading" || message != nil {
+                            $0.localError = #bind(message)
+                        }
                         $0.updatedAt = now
                     }
                     .execute(db)
