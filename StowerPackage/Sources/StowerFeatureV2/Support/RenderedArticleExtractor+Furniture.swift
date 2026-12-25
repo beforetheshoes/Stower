@@ -49,7 +49,7 @@ extension RenderedArticleExtractor {
     static func removeFurniture(_ article: Element, facts: HeaderFacts, sourceURL: URL) throws {
         try settleDisclosures(article)
         try removeAuthorBox(article)
-        try removeWordedFurniture(article)
+        try removeWordedFurniture(article, sourceURL: sourceURL)
         try removeStoriesBelow(article, sourceURL: sourceURL)
         try removePageAroundText(article, facts: facts, sourceURL: sourceURL)
         try removeStoryCards(article, sourceURL: sourceURL)
@@ -100,14 +100,14 @@ extension RenderedArticleExtractor {
         try units(in: element).filter(\.isProse).reduce(0) { $0 + $1.text.count }
     }
 
-    private static func containsProse(_ element: Element, besides ignored: Element? = nil) throws -> Bool {
+    static func containsProse(_ element: Element, besides ignored: Element? = nil) throws -> Bool {
         guard try element.text().count >= 120 else { return false }
         return try units(in: element).contains { $0.isProse && $0.element !== ignored }
     }
 
     /// The largest part of the page around `element` that has no prose in it
     /// and at most a couple of pictures, none of them captioned.
-    private static func surroundings(of element: Element, in article: Element) throws -> Element {
+    static func surroundings(of element: Element, in article: Element) throws -> Element {
         var result = element
         while let parent = result.parent(), parent !== article,
               try !containsProse(parent, besides: element),
@@ -118,7 +118,7 @@ extension RenderedArticleExtractor {
         return result
     }
 
-    private static func isAttached(_ element: Element, to article: Element) -> Bool {
+    static func isAttached(_ element: Element, to article: Element) -> Bool {
         var current = element.parent()
         while let node = current {
             if node === article {
@@ -141,7 +141,7 @@ extension RenderedArticleExtractor {
     ]
 
     /// Whole passages asking for money or an address, which read as prose.
-    private static let promotionClassParts = ["promo-", "-promo", "call-to-action", "after-content", "after-entry", "after-post", "content-cta"]
+    private static let promotionClassParts = ["promo-", "-promo", "call-to-action", "after-content", "after-entry", "after-post", "content-cta", "newspack-popup"]
 
     /// Lists a page's script fills in when they are opened. Saved, they are
     /// a row of placeholders.
@@ -173,8 +173,7 @@ extension RenderedArticleExtractor {
                     try element.before(video)
                 }
                 try element.remove()
-            } else if furnitureClassParts.contains(where: names.contains)
-                        || tokens.contains(where: { $0.hasPrefix("ad-") || $0.hasPrefix("ads-") }),
+            } else if furnitureClassParts.contains(where: names.contains),
                       try !containsProse(element) || names.contains("ugc") {
                 try element.remove()
             } else if promotionClassParts.contains(where: names.contains), try element.text().count < length / 2 {
@@ -315,7 +314,7 @@ extension RenderedArticleExtractor {
     ]
     /// Never the name of a section.
     private static let interjection = """
-        ^(sponsor(ed)? (message|content)|advertisement|advertiser content( from)?|paid content|keep screen awake\
+        ^(sponsor(ed)? (message|content)|advertiser content( from)?|keep screen awake\
         |article continues (after|below).{0,40}|read later|edit this (listing|page|article)|make an edit|add photos\
         |share this( \\w+)?|.{0,80}\\bget the app)$
         """
@@ -329,13 +328,15 @@ extension RenderedArticleExtractor {
         |see (more|all)( (posts|stories|articles))?( (about|in|on))?|(related )?tags|(email |our )?newsletter|(reviews|comments) ?\\(\\d+\\)|\\d+ (comments|reviews)) ?:?$
         """
 
-    static func removeWordedFurniture(_ article: Element) throws {
+    static func removeWordedFurniture(_ article: Element, sourceURL: URL) throws {
         guard try containsProse(article) else { return }
         for unit in try units(in: article) where unit.text.count <= 400 && unit.tag != "blockquote" && !unit.isList {
             guard isAttached(unit.element, to: article) else { continue }
             let isRights = unit.tag != "figure" && matches(unit.text, "^(©|copyright\\b).{0,120}\\ball rights reserved\\.?$")
             if isRights || disclosure.contains(where: { matches(unit.text, $0) }) {
                 try unit.element.remove()
+            } else if isAdLabel(unit) {
+                try removeLabelledAd(unit.element, in: article, sourceURL: sourceURL)
             } else if pitch.contains(where: { matches(unit.text, $0) }) || matches(unit.text, interjection) {
                 try surroundings(of: unit.element, in: article).remove()
             } else if unit.text.count <= 80, matches(unit.text, elsewhere) {

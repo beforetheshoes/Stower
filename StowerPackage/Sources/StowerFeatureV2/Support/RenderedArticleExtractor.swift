@@ -166,6 +166,7 @@ enum RenderedArticleExtractor {
             try removeWhatPrecedesTitle(article, title: metadata.title)
         }
         try removePageControls(article, sourceURL: sourceURL)
+        try removeMarkedAds(article)
         try removeMarkedFurniture(article)
         try sanitize(article, sourceURL: sourceURL)
         try settleVideos(article)
