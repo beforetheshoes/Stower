@@ -4,11 +4,15 @@ import SwiftSoup
 
 public enum URLIngestionError: Error, LocalizedError {
     case noExtractableContent
+    /// The site shows none of the article to people who are not members.
+    case membersOnly
 
     public var errorDescription: String? {
         switch self {
         case .noExtractableContent:
             return "Couldn't extract any readable content from this page. It may require a login, rely on client-side rendering, or be blocked by a bot check."
+        case .membersOnly:
+            return "This article is for members only. The site shows none of it without signing in, so there’s nothing for Stower to save."
         }
     }
 }

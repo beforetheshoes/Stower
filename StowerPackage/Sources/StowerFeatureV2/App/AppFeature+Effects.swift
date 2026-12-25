@@ -19,8 +19,12 @@ extension AppFeature {
         let ingestionCoordinator = self.ingestionCoordinator
         let storageUsageClient = self.storageUsageClient
         let openReaderItemID = state.reader?.itemID
+        let launchedAt = state.launchedAt
         return .run { send in
             do {
+                if let launchedAt {
+                    _ = try await repository.settleInterruptedRefreshes(launchedAt)
+                }
                 _ = try await repository.reconcileOrphanedTagAssignments()
                 // Backfill the text sync table from local content
                 // for any text items missing a sync row (recovery

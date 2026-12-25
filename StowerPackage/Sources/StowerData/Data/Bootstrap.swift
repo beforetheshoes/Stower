@@ -294,6 +294,14 @@ public enum StowerDatabase {
         migrator.registerMigration("add-library-sort-index") { db in
             try migration_v20(db)
         }
+        migrator.registerMigration("add-content-status-index") { db in
+            // The column sits behind each article's whole text, which a scan
+            // without the index has to read past.
+            try db.execute(sql: #"""
+                CREATE INDEX IF NOT EXISTS "idx_savedItemContentLocalTables_localStatus"
+                ON "savedItemContentLocalTables"("localStatus", "updatedAt", "itemID")
+                """#)
+        }
         return migrator
     }
 

@@ -868,7 +868,7 @@ public struct ReaderFeature {
     /// wastefully downloading assets for articles the user reads in structured view.
     /// For manual switches to web view, `archiveForWebView` is called directly.
     private func archiveIfNeeded(item: SavedItem?, sourceHTML: String?) -> EffectOf<Self> {
-        guard let item, item.renderFormat == .webView,
+        guard let item, item.renderFormat == .webView, item.captureVersion == 0,
               let html = sourceHTML, !html.isEmpty,
               !AssetArchiver.archiveExists(for: item.id),
               let source = item.sourceURL,
@@ -890,9 +890,11 @@ public struct ReaderFeature {
     /// (which only fires for `.webView`-ingested articles on load), this has
     /// no format gate — so SVG-rich or interactive pages that were ingested as
     /// `.structuredV1` still get their CSS/JS/images downloaded once the user
-    /// flips the switch. No-ops if an archive already exists.
+    /// flips the switch. No-ops if an archive already exists, or if the page
+    /// itself was saved with the article: Original View shows that, and what
+    /// this fetches, the page's ads among it, would never be used.
     private func archiveForWebView(item: SavedItem?, sourceHTML: String?) -> EffectOf<Self> {
-        guard let item,
+        guard let item, item.captureVersion == 0,
               let html = sourceHTML, !html.isEmpty,
               !AssetArchiver.archiveExists(for: item.id),
               let source = item.sourceURL,

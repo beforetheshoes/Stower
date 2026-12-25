@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Dependencies
 import DependenciesTestSupport
 import Foundation
@@ -147,15 +148,23 @@ struct StagedPageTests {
     }
 
     /// The text is what the reader is waiting for. Taking the page a byte at
-    /// a time turned this into many seconds.
+    /// a time turned this into many seconds, so it is taken in the pieces it
+    /// arrives in. Counting them says so on a busy machine too, where a
+    /// clock measures the other programs.
     @Test
     func aLongPageIsNotHeldUpByCountingItsBytes() async throws {
         let body = Data(repeating: UInt8(ascii: "a"), count: 3_000_000)
         StagedPageStubProtocol.respond(to: url, status: 200, contentType: "text/html", body: body)
-        let started = ContinuousClock.now
-        let page = try await ArticlePageRequest.page(at: url, session: session(), timeout: 10, maximumBytes: 4_000_000)
+        let pieces = LockIsolated<[Int]>([])
+        let page = try await ArticlePageRequest.page(
+            at: url,
+            session: session(),
+            timeout: 60,
+            maximumBytes: 4_000_000
+        ) { count in pieces.withValue { $0.append(count) } }
         #expect(page?.html == body)
-        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(pieces.value.reduce(0, +) == body.count)
+        #expect(pieces.value.count < 3000)
     }
 
     @Test

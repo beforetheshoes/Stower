@@ -227,7 +227,7 @@ public struct LibraryFeature {
     private enum CancelID: Hashable {
         case load
         case searchDebounce
-        case articleRefresh
+        case articleRefresh(UUID)
         case epubExport
     }
 
@@ -945,7 +945,7 @@ public struct LibraryFeature {
                         await send(.failed(error.localizedDescription))
                     }
                 }
-                .cancellable(id: CancelID.articleRefresh, cancelInFlight: true)
+                .cancellable(id: CancelID.articleRefresh(id), cancelInFlight: true)
 
             case .deleteFailed(let error):
                 state.errorMessage = error

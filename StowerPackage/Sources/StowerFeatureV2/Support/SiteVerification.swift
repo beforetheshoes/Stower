@@ -1,13 +1,14 @@
 import Foundation
 import WebKit
 
-/// The site answered with a check that a person is asking, not the article.
+/// The site answered with a check that a person is asking, or turned Stower
+/// away, instead of showing the article.
 ///
 /// Nothing Stower does by itself can or should pass one. The user can, in a
 /// page Stower shows them: see `SiteVerificationPage`.
 struct SiteVerificationRequiredError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
-        "This site wants to check that you’re human before it shows the article."
+        "This site didn’t let Stower in. Open the page to show that you’re human and save the article."
     }
 }
 
@@ -20,6 +21,13 @@ enum SiteCheck {
     static func isCheck(_ response: URLResponse) -> Bool {
         guard let http = response as? HTTPURLResponse else { return false }
         return http.value(forHTTPHeaderField: "cf-mitigated")?.lowercased() == "challenge"
+    }
+
+    /// Whether the site turned the request away. Some do so with a plain
+    /// page and no check on it; the same page may still open for the user.
+    static func isRefusal(_ response: URLResponse) -> Bool {
+        guard let http = response as? HTTPURLResponse else { return false }
+        return [401, 403, 429].contains(http.statusCode)
     }
 }
 
@@ -56,6 +64,8 @@ enum VerifiedSites {
 public final class SiteVerificationPage: NSObject {
     enum Event: Equatable {
         case passed
+        /// The site refused the page. What it says is on screen.
+        case refused
         case failed(String)
     }
 
@@ -135,6 +145,9 @@ extension SiteVerificationPage: WKNavigationDelegate {
         if navigationResponse.isForMainFrame, let response = navigationResponse.response as? HTTPURLResponse {
             // An error page is left on screen for the user to read.
             isAllowedIn = (200..<300).contains(response.statusCode) && !SiteCheck.isCheck(response)
+            if !hasReported, SiteCheck.isRefusal(response), !SiteCheck.isCheck(response) {
+                onEvent?(.refused)
+            }
         }
         return .allow
     }

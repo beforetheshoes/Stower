@@ -22,6 +22,38 @@ struct LibraryReextractionTests {
     }
 
     @Test
+    func refreshingASecondArticleLetsTheFirstFinish() async {
+        let first = item("First", url: "https://example.com/one")
+        let second = item("Second", url: "https://example.com/two")
+        let (secondDone, secondIsDone) = AsyncStream.makeStream(of: Void.self)
+        let finished = LockIsolated<[UUID]>([])
+
+        let store = TestStore(initialState: LibraryFeature.State()) {
+            LibraryFeature()
+        } withDependencies: {
+            $0.stowerRepository.loadItem = { id in id == first.id ? first : second }
+            $0.stowerRepository.updateLocalContentStatus = { _, _, _ in }
+            $0.articleSaveClient.refresh = { id, _ in
+                if id == first.id {
+                    for await _ in secondDone { break }
+                    try Task.checkCancellation()
+                }
+                finished.withValue { $0.append(id) }
+                return ArticleSaveResult(item: id == first.id ? first : second, state: .ready)
+            }
+        }
+        store.exhaustivity = .off(showSkippedAssertions: false)
+
+        await store.send(.reprocessItem(first.id))
+        await store.send(.reprocessItem(second.id))
+        await store.receive(\.reprocessFinished)
+        secondIsDone.yield()
+        await store.finish()
+
+        #expect(finished.value == [second.id, first.id])
+    }
+
+    @Test
     func rebuildsEveryURLBackedArticleAndReportsProgress() async {
         let first = item("First", url: "https://example.com/one")
         let second = item("Second", url: "https://example.com/two")

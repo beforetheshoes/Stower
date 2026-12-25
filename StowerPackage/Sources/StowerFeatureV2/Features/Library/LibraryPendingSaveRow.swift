@@ -66,7 +66,7 @@ struct LibraryPendingSaveRow: View {
 
     private var status: String {
         if save.needsVerification {
-            return "This site wants to check that you’re human."
+            return "This site didn’t let Stower in. Open the page to save it."
         }
         // An article's text is fetched as soon as it is queued, whether or
         // not the queue has reached it, so a URL is never just waiting.

@@ -27,6 +27,8 @@ public struct AppFeature {
         /// Startup's database maintenance was cancelled, refused, or skipped
         /// because the app was in the background. The next activation runs it.
         public var startupMaintenancePending = false
+        /// When this run of the app first appeared.
+        var launchedAt: Date?
         public var ingestion = IngestionFeature.State()
         public var recentlyCompletedItem: SavedItem?
         public var sync = SyncFeature.State()
@@ -282,6 +284,7 @@ public struct AppFeature {
                     state.startupErrorMessage = message
                     return .none
                 }
+                state.launchedAt = state.launchedAt ?? date.now
                 let cloudSyncClient = self.cloudSyncClient
                 let repository = self.repository
                 let ingestionClient = self.ingestionClient

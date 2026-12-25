@@ -67,6 +67,21 @@ enum WebCaptureDOMProbe {
         })()
         """
 
+    /// Changes when something that can be read or seen is added to the page.
+    /// Scripts and frames are not: on a page with ads, they never stop
+    /// arriving.
+    static let visibleContentJavaScript = """
+        (() => {
+          const body = document.body;
+          if (!body) return '';
+          const unseen = 'script, style, link, meta, noscript, template, iframe';
+          const elements = body.querySelectorAll(`*:not(${unseen})`).length;
+          const markup = [...body.querySelectorAll(unseen)].reduce((sum, el) => sum + el.textContent.length, 0);
+          const sources = [...document.images].reduce((sum, image) => sum + (image.currentSrc || image.src).length, 0);
+          return `${elements}:${body.textContent.length - markup}:${document.images.length}:${sources}`;
+        })()
+        """
+
     static func containsUsableText(_ text: String?) -> Bool {
         guard let text else { return false }
         return text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40
@@ -183,19 +198,31 @@ final class WebArticleCaptureSession {
             warnings.append("Some images had not finished loading when the page was saved.")
         }
         try await annotateRenderedSizes()
+        // Before hidden text is looked for, which this block then counts as.
+        let isMembersOnly = try await javascriptString(MembersOnlyWall.findJavaScript) == "1"
+        if isMembersOnly {
+            completeness = .partial
+            warnings.insert(MembersOnlyWall.partialArticleWarning, at: 0)
+        }
         try await annotateHiddenContent()
 
         let finalURL = webView.url ?? sourceURL
         let readability = try await runMozillaReadability()
-        let originalArchive = try await createWebArchiveData()
+        let archiver = PageArchiver(webView: webView)
+        let originalArchive = try await archiver.archive()
         guard let renderedHTML = try await javascriptString("document.documentElement.outerHTML") else {
             throw URLIngestionError.noExtractableContent
         }
-        var extraction = try RenderedArticleExtractor.extract(
-            renderedHTML: renderedHTML,
-            sourceURL: finalURL,
-            readability: readability
-        )
+        var extraction: RenderedArticleExtraction
+        do {
+            extraction = try RenderedArticleExtractor.extract(
+                renderedHTML: renderedHTML,
+                sourceURL: finalURL,
+                readability: readability
+            )
+        } catch URLIngestionError.noExtractableContent where isMembersOnly {
+            throw URLIngestionError.membersOnly
+        }
         extraction.warnings.append(contentsOf: warnings)
 
         // ReaderDocument remains a derived index for listening/search/AI. The
@@ -222,9 +249,9 @@ final class WebArticleCaptureSession {
             completeness = .partial
             warnings.append("Some images had not finished loading when the page was saved.")
         }
-        let readerArchive = try await createWebArchiveData()
+        let readerArchive = try await archiver.archive()
         let captureID = UUID()
-        let artifact = try ArticleCapturePackage.stage(
+        let artifact = try await ArticleCapturePackage.stageFitting(
             captureID: captureID,
             sourceURL: finalURL,
             content: ArticleCapturePackage.Content(
@@ -236,6 +263,11 @@ final class WebArticleCaptureSession {
             completeness: completeness,
             warnings: warnings
         )
+        if artifact.warnings != warnings {
+            // Something had to be left out for the package to fit.
+            indexed.processingState = .partial
+            indexed.processingError = artifact.warnings.joined(separator: " ")
+        }
         indexed.webCapture = artifact
         return CapturedWebArticle(ingestion: indexed, artifact: artifact)
     }
@@ -476,16 +508,21 @@ final class WebArticleCaptureSession {
         }
     }
 
-    private func waitForDOMQuiet(maximum: Duration = .seconds(4)) async -> Bool {
+    /// Waits until the page stops changing. Returns false if it was still
+    /// changing when time ran out.
+    ///
+    /// A page that stands still but answers slowly, as every page does on a
+    /// busy device, gets until `slowest` to show it.
+    private func waitForDOMQuiet(maximum: Duration = .seconds(4), slowest: Duration = .seconds(20)) async -> Bool {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: maximum)
+        let start = clock.now
         var previous = ""
         var stableSamples = 0
-        while clock.now < deadline {
-            let signature = (try? await javascriptString("""
-                (() => `${document.documentElement.outerHTML.length}:${document.images.length}:${document.querySelectorAll('*').length}`)()
-                """)) ?? ""
-            if signature == previous, !signature.isEmpty {
+        var isChanging = false
+        while clock.now < start.advanced(by: isChanging ? maximum : slowest) {
+            let signature = (try? await javascriptString(WebCaptureDOMProbe.visibleContentJavaScript)) ?? ""
+            isChanging = signature.isEmpty || (!previous.isEmpty && signature != previous)
+            if !isChanging, !previous.isEmpty {
                 stableSamples += 1
                 if stableSamples >= 3 {
                     return true
@@ -520,12 +557,6 @@ final class WebArticleCaptureSession {
                     continuation.resume(returning: ())
                 }
             }
-        }
-    }
-
-    private func createWebArchiveData() async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            webView.createWebArchiveData { result in continuation.resume(with: result) }
         }
     }
 }
@@ -582,7 +613,11 @@ private final class CaptureNavigationDelegate: NSObject, WKNavigationDelegate {
         _ webView: WKWebView,
         decidePolicyFor navigationResponse: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
-        guard navigationResponse.isForMainFrame, SiteCheck.isCheck(navigationResponse.response) else { return .allow }
+        // Neither a check nor a refusal is the article. Saved as one, it
+        // would take the place of a copy the library already has.
+        let response = navigationResponse.response
+        guard navigationResponse.isForMainFrame, SiteCheck.isCheck(response) || SiteCheck.isRefusal(response)
+        else { return .allow }
         finish(.failure(SiteVerificationRequiredError()))
         return .cancel
     }

@@ -93,11 +93,14 @@ public struct ReadableTextClient: Sendable {
         for image in try document.select("img").array() {
             let current = try image.attr("src")
             guard current.isEmpty || current.hasPrefix("data:") else { continue }
+            // Some images are listed only by size.
+            let listed = try image.attr("srcset").split(whereSeparator: \.isWhitespace).first
             let deferred = try ["data-src", "data-lazy-src", "data-original", "data-lazy", "data-url"]
                 .lazy
                 .map { try image.attr($0) }
                 .first { !$0.isEmpty }
-            guard let deferred else { continue }
+                ?? listed?.trimmingCharacters(in: CharacterSet(charactersIn: ","))
+            guard let deferred, !deferred.isEmpty else { continue }
             try image.attr("src", deferred)
             changed = true
         }

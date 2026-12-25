@@ -29,6 +29,9 @@ public struct StowerRepository: Sendable {
     public var updateItemFromIngestion: @Sendable (UUID, IngestionResult) async throws -> SavedItem?
     public var hydrateItemContent: @Sendable (UUID, IngestionResult) async throws -> Void
     public var updateLocalContentStatus: @Sendable (UUID, String, String?) async throws -> Void
+    /// Gives the articles whose refresh ended with an earlier run of the app,
+    /// before this date, the state they had. Returns how many there were.
+    public var settleInterruptedRefreshes: @Sendable (Date) async throws -> Int
     public var loadReaderDocument: @Sendable (UUID) async throws -> ReaderDocument?
     public var loadEditableTextSource: @Sendable (UUID) async throws -> EditableTextSource?
     public var saveReaderDocument: @Sendable (UUID, ReaderDocument, String) async throws -> Void
@@ -174,6 +177,7 @@ extension StowerRepository {
             updateItemFromIngestion: { _, _ in nil },
             hydrateItemContent: { _, _ in },
             updateLocalContentStatus: { _, _, _ in },
+            settleInterruptedRefreshes: { _ in 0 },
             loadReaderDocument: { _ in nil },
             loadEditableTextSource: { _ in nil },
             saveReaderDocument: { _, _, _ in },
@@ -332,6 +336,7 @@ extension StowerRepository {
             updateItemFromIngestion: cachedUpdateFromIngestion,
             hydrateItemContent: cachedHydrateItemContent,
             updateLocalContentStatus: _updateLocalContentStatus(database: database),
+            settleInterruptedRefreshes: _settleInterruptedRefreshes(database: database),
             loadReaderDocument: cachedLoadDocument,
             loadEditableTextSource: loadEditableTextSource,
             saveReaderDocument: cachedSaveDocument,
