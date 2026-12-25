@@ -130,6 +130,17 @@ extension StowerRepository {
         }
     }
 
+    static func _saveRenderFormat(database: any DatabaseWriter) -> @Sendable (UUID, RenderFormat) async throws -> Void {
+        { (id: UUID, format: RenderFormat) async throws in
+            try await database.write { db in
+                try SavedItemContentLocalTable
+                    .find(id)
+                    .update { $0.renderFormat = format.rawValue }
+                    .execute(db)
+            }
+        }
+    }
+
     static func _updateLocalContentStatus(database: any DatabaseWriter) -> @Sendable (UUID, String, String?) async throws -> Void {
         { (id: UUID, status: String, message: String?) async throws in
             @Dependency(\.date.now)

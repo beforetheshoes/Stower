@@ -119,6 +119,8 @@ public struct ReaderWebView: View {
     let runsPageScripts: Bool
     let onOpenInlineEmbed: ((String) -> Void)?
     let onContentTap: (() -> Void)?
+    /// Called when an original page has nothing to show for itself.
+    let onUnreadable: (() -> Void)?
 
     @State private var session = ReaderWebViewSession()
     @Environment(\.openURL)
@@ -142,7 +144,8 @@ public struct ReaderWebView: View {
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
-        onContentTap: (() -> Void)? = nil
+        onContentTap: (() -> Void)? = nil,
+        onUnreadable: (() -> Void)? = nil
     ) {
         self.init(
             source: { .ready(html()) },
@@ -161,7 +164,8 @@ public struct ReaderWebView: View {
             contents: contents,
             runsPageScripts: runsPageScripts,
             onOpenInlineEmbed: onOpenInlineEmbed,
-            onContentTap: onContentTap
+            onContentTap: onContentTap,
+            onUnreadable: onUnreadable
         )
     }
 
@@ -185,7 +189,8 @@ public struct ReaderWebView: View {
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
-        onContentTap: (() -> Void)? = nil
+        onContentTap: (() -> Void)? = nil,
+        onUnreadable: (() -> Void)? = nil
     ) {
         self.htmlSourceProvider = source
         self.sourceURL = sourceURL
@@ -204,6 +209,7 @@ public struct ReaderWebView: View {
         self.runsPageScripts = runsPageScripts
         self.onOpenInlineEmbed = onOpenInlineEmbed
         self.onContentTap = onContentTap
+        self.onUnreadable = onUnreadable
     }
 
     public var body: some View {
@@ -324,7 +330,15 @@ public struct ReaderWebView: View {
         } else {
             session.hasRestoredPosition = true
         }
+        let isBlank = if isWebViewFormat, onUnreadable != nil {
+            await ReaderOriginalPage.looksBlank(page)
+        } else {
+            false
+        }
         guard session.loadKey == loadKey, session.page === page else { return }
+        if isBlank {
+            onUnreadable?()
+        }
 
         ReaderProgressCoordinator.shared.register(page)
         // Over an earlier page there is nothing to fade in from: the photo
@@ -477,6 +491,13 @@ public struct ReaderWebView: View {
         for loadKey: ReaderWebViewSession.LoadKey
     ) async where Navigation.Element == WebPage.NavigationEvent {
         session.page = page
+        let patience = Task { [onUnreadable, session] in
+            try await Task.sleep(for: ReaderOriginalPage.patience)
+            if isWebViewFormat, session.loadKey == loadKey, !session.isRevealed {
+                onUnreadable?()
+            }
+        }
+        defer { patience.cancel() }
         do {
             for try await event in navigation where event == .finished {
                 break

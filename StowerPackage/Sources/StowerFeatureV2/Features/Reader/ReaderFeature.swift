@@ -73,6 +73,9 @@ public struct ReaderFeature {
             item?.renderFormat == .webView
         }
 
+        /// Whether the saved page has been judged by the current rules.
+        var isFormatChecked = false
+
         public var canEditTextSource: Bool {
             guard let item else { return false }
             return item.sourceURL == nil && item.renderFormat != .pdf && !item.isImportedBook
@@ -209,6 +212,11 @@ public struct ReaderFeature {
         case switchRenderMode(RenderFormat)
         case loadDisplayPreference
         case displayPreferenceLoaded(RenderFormat?)
+        /// Whether the saved page has something in its article that Reader
+        /// View cannot show.
+        case formatChecked(isInteractive: Bool)
+        /// The original page came up blank, or never came up.
+        case originalPageUnreadable
 
         /// Emitted by the reader view when the top-visible block changes.
         /// Triggers a debounced save of the reading position.
@@ -347,7 +355,7 @@ public struct ReaderFeature {
                     progressUpdatesEffect(),
                     contentStatusEffect(itemID: state.itemID),
                     .send(.ai(.appeared(itemID: state.itemID))),
-                    .send(.loadDisplayPreference),
+                    state.isChoosingFormat ? chooseFormat(state) : .send(.loadDisplayPreference),
                     .send(.restoreOffloadedContent)
                 )
 
@@ -378,7 +386,7 @@ public struct ReaderFeature {
                 let position = state.pendingProgressBlockIndex ?? state.currentBlockIndex ?? 0
                 let moved = ReaderPositionMapping.index(of: position, in: state.document, movedTo: document)
                 let isRead = state.item?.isRead ?? item.isRead
-                state.item = item
+                state.replaceItem(with: item)
                 state.item?.isRead = isRead
                 state.item?.lastReadBlockIndex = moved > 0 ? moved : nil
                 state.currentBlockIndex = moved
@@ -423,6 +431,7 @@ public struct ReaderFeature {
 
             case .failed(let error):
                 state.isLoading = false
+                state.isFormatChecked = true
                 state.errorMessage = error
                 return .none
 
@@ -695,7 +704,7 @@ public struct ReaderFeature {
 
             case .retryFinished(let item):
                 if let item {
-                    state.item = item
+                    state.replaceItem(with: item)
                     return .send(.load)
                 } else {
                     state.isLoading = false
@@ -748,6 +757,22 @@ public struct ReaderFeature {
             case .displayPreferenceLoaded(let format):
                 if state.renderModeOverride == nil {
                     state.renderModeOverride = format
+                }
+                return .none
+
+            case .formatChecked(let isInteractive):
+                state.isFormatChecked = true
+                if !isInteractive {
+                    state.item?.renderFormat = .structuredV1
+                }
+                return .none
+
+            case .originalPageUnreadable:
+                // For this visit only. A page that was asked for stays, and
+                // so does one that has no text to show instead.
+                if state.renderModeOverride == nil, state.item?.captureVersion ?? 0 > 0,
+                   state.document?.blocks.isEmpty == false {
+                    state.renderModeOverride = .structuredV1
                 }
                 return .none
 
@@ -963,35 +988,5 @@ public struct ReaderFeature {
             reportIssue(error)
         }
         .cancellable(id: CancelID.finishedCapture, cancelInFlight: true)
-    }
-}
-
-@Reducer
-public struct InlineEmbedFeature {
-    public init() {}
-
-    @ObservableState
-    public struct State: Equatable {
-        public var url: URL
-
-        public init(url: URL) {
-            self.url = url
-        }
-    }
-
-    public enum Action: Equatable {
-        case close
-    }
-
-    @Dependency(\.dismiss)
-    var dismiss
-
-    public var body: some ReducerOf<Self> {
-        Reduce { _, action in
-            switch action {
-            case .close:
-                return .run { [dismiss] _ in await dismiss() }
-            }
-        }
     }
 }
