@@ -88,7 +88,12 @@ extension EPUBExportClient {
                 }
 
                 let requests = EPUBImageCollector.requests(item: item, document: document)
-                let images = await resolveImages(requests, download: download)
+                let images = await resolveImages(requests) { url in
+                    if let picture = try await DrawnFigures.savedPicture(at: url, for: itemID) {
+                        return picture
+                    }
+                    return try await download(url)
+                }
                 try Task.checkCancellation()
 
                 let package = EPUBBuilder.makePackage(

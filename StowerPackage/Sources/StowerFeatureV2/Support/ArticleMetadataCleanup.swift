@@ -64,6 +64,15 @@ enum ArticleMetadataCleanup {
         return hostLabels(host).contains { comparableHeadingText($0).replacingOccurrences(of: " ", with: "") == comparable } ? name : nil
     }
 
+    /// Who wrote the article, from the bylines a page gives in several
+    /// places, best first. A site that signs everything with its own name in
+    /// its data often has the names of the people on the page.
+    static func author(_ candidates: [String?], siteName: String?) -> String? {
+        let bylines = candidates.compactMap(byline)
+        let site = nameKey(siteName ?? "")
+        return bylines.first { nameKey($0) != site } ?? bylines.first
+    }
+
     /// The names in a byline, or nil when it holds something else.
     static func byline(_ raw: String?) -> String? {
         guard var text = nonEmpty(raw) else { return nil }
@@ -73,6 +82,7 @@ enum ArticleMetadataCleanup {
             // "Erica Klarreich December 21, 2026"
             "[\\s,|·•–—-]*\\b(\(months))[a-z]*\\.?\\s+\\d{1,2},?\\s+\\d{4}.*$",
             "\\s+(on|in|at)$",
+            "\\s+(?=,)",
         ] {
             text = text.replacingOccurrences(of: noise, with: "", options: [.regularExpression, .caseInsensitive])
         }

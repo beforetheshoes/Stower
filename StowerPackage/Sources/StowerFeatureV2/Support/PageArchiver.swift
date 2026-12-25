@@ -58,6 +58,23 @@ final class PageArchiver {
         }
     }
 
+    /// The page as it stands, which `holding` made, with `pictures`.
+    func archive(with pictures: [DrawnFigures.Picture]) async throws -> Data {
+        let archive = try await archive()
+        return await Self.adding(
+            pictures.map { WebArchiveTree.Resource(url: $0.address, data: $0.data, mimeType: $0.mimeType) },
+            to: archive
+        )
+    }
+
+    /// `html` without the addresses of `pictures`, which WebKit would look
+    /// for on the network, until they are archived with it.
+    nonisolated static func holding(_ pictures: [DrawnFigures.Picture], in html: String) -> String {
+        pictures.reduce(html) { html, picture in
+            html.replacing(" src=\"\(picture.address)\"", with: " \(heldSourceAttribute)=\"\(picture.address)\"")
+        }
+    }
+
     /// What to store for the image at `address`, or nil to let WebKit
     /// archive it with the page.
     private func stored(_ address: String, from archive: Data) async -> WebArchiveTree.Resource? {

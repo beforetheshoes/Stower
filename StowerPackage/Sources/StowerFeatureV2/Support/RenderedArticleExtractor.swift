@@ -150,10 +150,13 @@ enum RenderedArticleExtractor {
         "[role=alert]", "[role=status]", "[role=progressbar]",
     ].joined(separator: ",")
 
+    /// - Parameter pageHTML: The page before pictures took the place of its
+    ///   drawings, when `renderedHTML` has any.
     static func extract(
         renderedHTML: String,
         sourceURL: URL,
-        readability: MozillaReadabilityResult? = nil
+        readability: MozillaReadabilityResult? = nil,
+        pageHTML: String? = nil
     ) throws -> RenderedArticleExtraction {
         let document = try SwiftSoup.parse(renderedHTML, sourceURL.absoluteString)
         var metadata = try extractMetadata(document: document, sourceURL: sourceURL, readability: readability)
@@ -198,8 +201,9 @@ enum RenderedArticleExtractor {
         guard articleText.count >= 40 || hasSemanticMedia else {
             throw URLIngestionError.noExtractableContent
         }
-        let isInteractive = try isInteractive(document, prose: units(in: article).filter(\.isProse).map(\.text))
-        let firstImage = try article.select("img[src]").array().first(where: couldBeHero)?.attr("abs:src")
+        let page = try pageHTML.map { try SwiftSoup.parse($0, sourceURL.absoluteString) } ?? document
+        let isInteractive = try isInteractive(page, prose: units(in: article).filter(\.isProse).map(\.text))
+        let firstImage = try article.select("img[src]").array().first { couldBeHero($0) && !DrawnFigures.isDrawn((try? $0.attr("src")) ?? "") }?.attr("abs:src")
 
         let title = metadata.title
         let header = makeHeader(
@@ -318,14 +322,18 @@ enum RenderedArticleExtractor {
                 ?? ArticleMetadataCleanup.deck(meta(document, "meta[property=og:description]")),
             canonicalURL: nonEmpty(try? document.select("link[rel=canonical]").first()?.attr("abs:href"))
                 ?? meta(document, "meta[property=og:url]"),
-            author: try ArticleMetadataCleanup.byline(readability?.byline)
-                ?? ArticleMetadataCleanup.byline(jsonLD.author)
-                ?? ArticleMetadataCleanup.byline(meta(document, "meta[name=author]"))
-                ?? ArticleMetadataCleanup.byline(meta(document, "meta[property=article:author]"))
-                ?? ArticleMetadataCleanup.byline(
-                    try? document.select("[rel=author],[itemprop=author],[class*=byline]").first()?.text()
-                )
-                ?? ArticleMetadataCleanup.byline(firstOutsideComments(".author", in: document)?.text()),
+            author: try ArticleMetadataCleanup.author(
+                [
+                    readability?.byline,
+                    jsonLD.author,
+                    meta(document, "meta[name=author]"),
+                    meta(document, "meta[property=article:author]"),
+                    try? document.select("[rel=author],[itemprop=author],[class*=byline]").first()?.text(),
+                    firstOutsideComments(".author", in: document)?.text(),
+                    firstOutsideComments("[class*=byline]", in: document)?.text(),
+                ],
+                siteName: siteName
+            ),
             publishedRaw: try (isWiki(document) ? jsonLD.modified : nil)
                 ?? nonEmpty(readability?.publishedTime)
                 ?? jsonLD.published
@@ -449,6 +457,7 @@ enum RenderedArticleExtractor {
            let readabilityBody = readabilityDocument.body(),
            ((try? readabilityBody.text().count) ?? 0) >= 40 {
             return try whole(of: readabilityBody, in: document)
+                ?? opened(readabilityBody, in: document)
                 ?? described(in: document, unlike: readabilityBody)
                 ?? readabilityBody
         }
