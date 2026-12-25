@@ -146,6 +146,7 @@ struct ClipboardConsolidationTests {
         let files = try FileManager.default
             .subpathsOfDirectory(atPath: sources.path)
             .filter { $0.hasSuffix(".swift") }
+        try #require(!files.isEmpty, "No source files found in \(sources.path)")
 
         for relativePath in files where relativePath != "Support/ClipboardSupport.swift" {
             let contents = try String(
