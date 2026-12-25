@@ -8,10 +8,13 @@ import Testing
 final class LocalSite: Sendable {
     struct Page: Sendable {
         var status = "200 OK"
+        var contentType = "text/html; charset=utf-8"
         var headers = [String]()
         var body = ""
         /// Sends what there is and never says that it was all.
         var isHeldOpen: Bool = false
+        /// Not found the first time it is asked for.
+        var failsOnce: Bool = false
     }
 
     let requests = LockIsolated<[String]>([])
@@ -31,7 +34,12 @@ final class LocalSite: Sendable {
                 let request = String(bytes: data ?? Data(), encoding: .utf8) ?? ""
                 requests.withValue { $0.append(request.components(separatedBy: "\r\n").first ?? "") }
                 let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
-                Self.send(pages.value[path] ?? Page(status: "404 Not Found"), on: connection)
+                var page = pages.value[path]
+                if page?.failsOnce == true {
+                    pages.withValue { $0[path]?.failsOnce = false }
+                    page = nil
+                }
+                Self.send(page ?? Page(status: "404 Not Found"), on: connection)
             }
         }
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
@@ -58,7 +66,7 @@ final class LocalSite: Sendable {
         let body = Data(page.body.utf8)
         let head = [
             "HTTP/1.1 \(page.status)",
-            "Content-Type: text/html; charset=utf-8",
+            "Content-Type: \(page.contentType)",
             "Content-Length: \(body.count + (page.isHeldOpen ? 1000 : 0))",
             "Connection: close",
         ] + page.headers + ["", ""]

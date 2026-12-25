@@ -167,18 +167,23 @@ struct LeadPhotoCaptureTests {
 struct LeadPhotoEarlyPageTests {
     @Test(.timeLimit(.minutes(1)))
     func aPhotoThatFailsToLoadOnceIsAskedForAgain() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("early-photo-\(UUID())", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let server = LocalArchiveServer(archiveDir: folder, articlePath: "/", originURL: nil)
-        let port = try await server.start()
-        defer { server.stop() }
+        // The site decides which answer fails, so how long the page takes to
+        // ask again makes no difference.
+        let site = try LocalSite([
+            "/lead.svg": LocalSite.Page(
+                contentType: "image/svg+xml",
+                body: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"800\"/>",
+                failsOnce: true
+            ),
+        ])
+        let address = try await site.start()
+        defer { site.stop() }
         let item = SavedItem(
             title: "Levels",
             content: "Body",
-            sourceURL: "http://localhost:\(port)/",
+            sourceURL: address.absoluteString,
             renderFormat: .structuredV1,
-            heroImageURL: "http://localhost:\(port)/lead.svg"
+            heroImageURL: address.appendingPathComponent("lead.svg").absoluteString
         )
         let html = ReaderDocumentHTMLBuilder.buildReaderHTML(
             item: item,
@@ -187,17 +192,14 @@ struct LeadPhotoEarlyPageTests {
         )
         // Takes the links the page follows, which would otherwise go to macOS.
         let page = ReaderWebPageFactory.makePage { _ in }
-        for try await event in page.load(html: html, baseURL: try #require(URL(string: "http://localhost:\(port)/")))
+        for try await event in page.load(html: html, baseURL: address)
         where event == .finished {
             break
         }
         let photo = "document.querySelector('.stower-hero')"
-        let hasFailed = try await waits(for: "\(photo) === null || (\(photo).complete && \(photo).naturalWidth === 0)", on: page)
-        #expect(hasFailed)
-        try Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"800\"/>".utf8)
-            .write(to: folder.appendingPathComponent("lead.svg"))
         let isShown = try await waits(for: "\(photo) !== null && \(photo).naturalWidth === 1200", on: page)
         #expect(isShown)
+        #expect(site.requests.value.filter { $0.contains("/lead.svg") }.count == 2)
     }
 
     private func waits(for condition: String, on page: WebPage) async throws -> Bool {
