@@ -48,13 +48,18 @@ func processIngestionJobs(
                 continue
             }
             do {
-                try await processIngestionJob(
-                    job,
-                    repository: repository,
-                    ingestionClient: ingestionClient,
-                    pdfIngestionClient: pdfIngestionClient,
-                    textIngestionClient: textIngestionClient
-                )
+                // What a save writes is recorded against its job, so the item
+                // can be found by whoever queued it.
+                let savedJobID = IngestionJob.Kind.userSaves.contains(job.kind) ? job.id : nil
+                try await QueuedSave.$jobID.withValue(savedJobID) {
+                    try await processIngestionJob(
+                        job,
+                        repository: repository,
+                        ingestionClient: ingestionClient,
+                        pdfIngestionClient: pdfIngestionClient,
+                        textIngestionClient: textIngestionClient
+                    )
+                }
                 try await repository.completeIngestionJob(job.id, now())
             } catch where isIngestionInterruption(error) {
                 // The app is being backgrounded (the database has stopped
@@ -149,9 +154,7 @@ private func processIngestionJob(
             guard let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 throw IngestionProcessingError.invalidHydrationURL(trimmed)
             }
-            _ = try await QueuedSave.$jobID.withValue(job.id) {
-                try await articleSaveClient.save(url)
-            }
+            _ = try await articleSaveClient.save(url)
         case .pdf:
             // Payload is the absolute path of a PDF file that the share
             // extension or in-app picker copied into the shared App Group

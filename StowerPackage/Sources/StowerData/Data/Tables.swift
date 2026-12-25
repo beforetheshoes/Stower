@@ -278,6 +278,8 @@ nonisolated public struct IngestionJobLocalTable: Hashable, Identifiable, Sendab
     public var claimedAt: Date?
     public var attemptCount: Int = 0
     public var lastError: String?
+    /// The library item a save ended up in, once it has one.
+    public var itemID: UUID?
 }
 
 /// CloudKit-synced manifest for a heavy payload stored in the app-managed

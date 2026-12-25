@@ -302,6 +302,11 @@ public enum StowerDatabase {
                 ON "savedItemContentLocalTables"("localStatus", "updatedAt", "itemID")
                 """#)
         }
+        migrator.registerMigration("add-ingestion-job-item") { db in
+            // Which article a save became, so that it can be opened by
+            // whoever queued it (see `QueuedSaveProgress`).
+            try #sql(#"ALTER TABLE "ingestionJobLocalTables" ADD COLUMN "itemID" TEXT"#).execute(db)
+        }
         return migrator
     }
 

@@ -12,7 +12,7 @@ struct MigrationUpgradeTests {
     func migrationsAreRegisteredInAStableOrder() {
         let names = StowerDatabase.makeMigrator().migrations
         #expect(names.first == "create-stower-v2-reader")
-        #expect(names.suffix(2) == ["add-library-sort-index", "add-content-status-index"])
+        #expect(names.suffix(2) == ["add-content-status-index", "add-ingestion-job-item"])
         #expect(Set(names).count == names.count)
     }
 

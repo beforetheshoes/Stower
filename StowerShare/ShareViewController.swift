@@ -12,8 +12,11 @@ import UIKit
 /// 2. Read what was shared with `SharedItemLoader`.
 /// 3. Bootstrap the shared app-group database on a background task and enqueue
 ///    an ingestion job so the main app processes the URL on next launch.
-/// 4. Transition to a success or error state for ~0.9 seconds, then complete
-///    the extension request so the sheet auto-dismisses.
+/// 4. Transition to a success or error state for a moment, then complete the
+///    extension request so the sheet auto-dismisses.
+///
+/// "Open in Stower" is there from the start: tapped while the save is still
+/// running, it opens the app as soon as the save is queued.
 ///
 /// Previous versions called `completeRequest` immediately after kicking off a
 /// 0.2s fade-in animation — the animation never finished and the user saw a
@@ -30,6 +33,14 @@ final class ShareViewController: UIViewController {
     private let titleLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
 
+    private let openButton = UIButton(configuration: .borderedProminent())
+
+    /// What makes room on the card for the button.
+    private var buttonConstraints = [NSLayoutConstraint]()
+
+    /// The queued save, once there is one to open.
+    private var jobID: UUID?
+    private var wantsToOpen = false
     private var hasCompleted = false
     private var loadTimeoutTask: Task<Void, Never>?
 
@@ -77,7 +88,23 @@ final class ShareViewController: UIViewController {
         containerView.addSubview(iconView)
         containerView.addSubview(titleLabel)
         containerView.addSubview(spinner)
+        containerView.addSubview(openButton)
         view.addSubview(containerView)
+
+        openButton.translatesAutoresizingMaskIntoConstraints = false
+        openButton.configuration?.title = "Open in Stower"
+        openButton.configuration?.buttonSize = .large
+        openButton.configuration?.cornerStyle = .capsule
+        openButton.addAction(UIAction { [weak self] _ in self?.openTapped() }, for: .primaryActionTriggered)
+
+        let dismissTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
+        dismissTap.delegate = self
+        view.addGestureRecognizer(dismissTap)
+
+        buttonConstraints = [
+            openButton.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 18),
+            openButton.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -20),
+        ]
 
         NSLayoutConstraint.activate([
             containerView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -95,8 +122,10 @@ final class ShareViewController: UIViewController {
             titleLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 14),
             titleLabel.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 20),
             titleLabel.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -20),
-            titleLabel.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -24),
-        ])
+
+            openButton.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 20),
+            openButton.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -20),
+        ] + buttonConstraints)
     }
 
     private func apply(phase: Phase) {
@@ -121,7 +150,16 @@ final class ShareViewController: UIViewController {
             iconView.tintColor = .systemOrange
             titleLabel.text = message
             titleLabel.textColor = .label
+            hideOpenButton()
         }
+    }
+
+    /// Takes the button away and closes the gap it leaves.
+    private func hideOpenButton() {
+        guard !openButton.isHidden else { return }
+        openButton.isHidden = true
+        NSLayoutConstraint.deactivate(buttonConstraints)
+        titleLabel.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -24).isActive = true
     }
 
     // MARK: - Sharing flow
@@ -149,12 +187,12 @@ final class ShareViewController: UIViewController {
     /// Runs the database bootstrap + job enqueue on a detached task so the
     /// UI thread stays responsive while migrations run.
     private func enqueueOnBackground(
-        _ work: @escaping @Sendable () async throws -> Void
+        _ work: @escaping @Sendable () async throws -> UUID
     ) {
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try await work()
-                await self?.reportSuccessOnMain()
+                let jobID = try await work()
+                await self?.reportSuccessOnMain(jobID)
             } catch {
                 await self?.reportFailureOnMain("Couldn't save: \(error.localizedDescription)")
             }
@@ -162,12 +200,72 @@ final class ShareViewController: UIViewController {
     }
 
     @MainActor
-    private func reportSuccessOnMain() {
+    private func reportSuccessOnMain(_ jobID: UUID) {
         loadTimeoutTask?.cancel()
+        self.jobID = jobID
         apply(phase: .success)
-        // Hold the success state long enough to actually register visually,
-        // then dismiss. 0.9s matches the system "toast" feel.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+        guard !wantsToOpen else {
+            openStower()
+            return
+        }
+        // Long enough to read and to reach the button, then out of the way.
+        // Someone moving between controls one at a time needs longer.
+        let isNavigatingByControl = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isNavigatingByControl ? 15 : 2.5)) { [weak self] in
+            guard let self, !self.wantsToOpen else { return }
+            self.completeRequest()
+        }
+    }
+
+    // MARK: - Opening Stower
+
+    private func openTapped() {
+        guard !wantsToOpen else { return }
+        wantsToOpen = true
+        openButton.isEnabled = false
+        if jobID != nil { openStower() }
+    }
+
+    /// Tapping beside the card puts the sheet away without waiting.
+    @objc private func backgroundTapped() {
+        guard jobID != nil, !wantsToOpen else { return }
+        completeRequest()
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        guard jobID != nil else { return false }
+        completeRequest()
+        return true
+    }
+
+    /// Opens the app at what was just shared, then ends the request.
+    ///
+    /// Through the scene, because `NSExtensionContext.open` works only in
+    /// Today and iMessage extensions: from a share sheet it reports failure.
+    /// Apple does not document a way for a share extension to open its app, so
+    /// this may stop working in a later iOS. The article is saved regardless.
+    private func openStower() {
+        guard let jobID,
+              let scheme = Bundle.main.object(forInfoDictionaryKey: "StowerURLScheme") as? String,
+              let url = SharedSaveLink(jobID: jobID).url(scheme: scheme),
+              let scene = view.window?.windowScene
+        else {
+            reportOpenFailure()
+            return
+        }
+        scene.open(url, options: nil) { [weak self] didOpen in
+            if didOpen {
+                self?.completeRequest()
+            } else {
+                self?.reportOpenFailure()
+            }
+        }
+    }
+
+    private func reportOpenFailure() {
+        hideOpenButton()
+        titleLabel.text = "Saved. Open Stower to read it."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             self?.completeRequest()
         }
     }
@@ -226,5 +324,11 @@ final class ShareViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + hold) { [weak self] in
             self?.completeRequest()
         }
+    }
+}
+
+extension ShareViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !containerView.bounds.contains(touch.location(in: containerView))
     }
 }

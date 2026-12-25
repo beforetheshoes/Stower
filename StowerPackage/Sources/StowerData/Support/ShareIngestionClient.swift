@@ -14,27 +14,30 @@ public enum ShareIngestionClient {
     }
 
     /// Queues whatever `SharedItemLoader` read, and removes its scratch copy.
-    public static func enqueue(_ content: SharedContent) async throws {
+    /// Returns the queued job, which `SharedSaveLink` opens in the app.
+    @discardableResult
+    public static func enqueue(_ content: SharedContent) async throws -> UUID {
         switch content {
         case .link(let url):
-            try await enqueueURL(url)
+            let jobID = try await enqueueURL(url)
             // The link is saved. Fetch its page too while the extension is
             // still running, so the article is there to read the moment
             // Stower is opened.
             stagePageSoon(for: url)
+            return jobID
         case let .text(text, titleHint, .markdown):
-            try await enqueueMarkdown(text, titleHint: titleHint)
+            return try await enqueueMarkdown(text, titleHint: titleHint)
         case let .text(text, titleHint, mode):
-            try await enqueueText(text, titleHint: titleHint, mode: mode)
+            return try await enqueueText(text, titleHint: titleHint, mode: mode)
         case .pdf(let file):
             defer { removeScratchDirectory(of: file) }
-            try await enqueuePDF(file)
+            return try await enqueuePDF(file)
         case .epub(let file):
             defer { removeScratchDirectory(of: file) }
-            try await enqueueEPUB(file)
+            return try await enqueueEPUB(file)
         case .webPage(let file):
             defer { removeScratchDirectory(of: file) }
-            try await enqueueWebsite(file)
+            return try await enqueueWebsite(file)
         }
     }
 
@@ -42,7 +45,8 @@ public enum ShareIngestionClient {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
-    public static func enqueueURL(_ url: URL) async throws {
+    @discardableResult
+    public static func enqueueURL(_ url: URL) async throws -> UUID {
         try await enqueueURL(url, repository: bootstrappedRepository())
     }
 
@@ -95,11 +99,12 @@ public enum ShareIngestionClient {
         return (try? StagedPageStore.store(page, for: url, in: container, now: now)) != nil
     }
 
+    @discardableResult
     public static func enqueueText(
         _ text: String,
         titleHint: String? = nil,
         mode: TextImportMode = .auto
-    ) async throws {
+    ) async throws -> UUID {
         try await enqueueText(
             text,
             titleHint: titleHint,
@@ -109,7 +114,8 @@ public enum ShareIngestionClient {
         )
     }
 
-    public static func enqueueMarkdown(_ markdown: String, titleHint: String? = nil) async throws {
+    @discardableResult
+    public static func enqueueMarkdown(_ markdown: String, titleHint: String? = nil) async throws -> UUID {
         try await enqueueText(
             markdown,
             titleHint: titleHint,
@@ -121,7 +127,8 @@ public enum ShareIngestionClient {
 
     /// Copies a PDF into the shared App Group container and enqueues a `.pdf`
     /// job for it. See `stageAndEnqueue`.
-    public static func enqueuePDF(_ sourceURL: URL) async throws {
+    @discardableResult
+    public static func enqueuePDF(_ sourceURL: URL) async throws -> UUID {
         try await stageAndEnqueue(
             sourceURL,
             as: .pdf,
@@ -132,7 +139,8 @@ public enum ShareIngestionClient {
 
     /// Copies an EPUB into the shared App Group container and enqueues an
     /// `.epub` job for it. See `stageAndEnqueue`.
-    public static func enqueueEPUB(_ sourceURL: URL) async throws {
+    @discardableResult
+    public static func enqueueEPUB(_ sourceURL: URL) async throws -> UUID {
         try await stageAndEnqueue(
             sourceURL,
             as: .epub,
@@ -144,7 +152,8 @@ public enum ShareIngestionClient {
     /// Copies a `.zip` website archive, or a single HTML file, into the shared
     /// App Group container and enqueues a `.website` job for it. See
     /// `stageAndEnqueue`.
-    public static func enqueueWebsite(_ sourceURL: URL) async throws {
+    @discardableResult
+    public static func enqueueWebsite(_ sourceURL: URL) async throws -> UUID {
         try await stageAndEnqueue(
             sourceURL,
             as: .website,
@@ -195,21 +204,23 @@ public enum ShareIngestionClient {
         }
     }
 
-    static func enqueueURL(_ url: URL, repository: StowerRepository) async throws {
-        try await repository.enqueueIngestionJob(.url, url.absoluteString)
+    @discardableResult
+    static func enqueueURL(_ url: URL, repository: StowerRepository) async throws -> UUID {
+        try await repository.enqueueSave(.url, url.absoluteString)
     }
 
+    @discardableResult
     static func enqueueText(
         _ text: String,
         titleHint: String?,
         mode: TextImportMode,
         as jobKind: IngestionJob.Kind,
         repository: StowerRepository
-    ) async throws {
+    ) async throws -> UUID {
         let payload = try QueuedTextPayloadCodec.encode(
             QueuedTextPayload(content: text, mode: mode, titleHint: titleHint)
         )
-        try await repository.enqueueIngestionJob(jobKind, payload)
+        return try await repository.enqueueSave(jobKind, payload)
     }
 
     /// Copies the file at `sourceURL` into `container/{folder}/{uuid}/` and
@@ -223,12 +234,13 @@ public enum ShareIngestionClient {
     /// The copy goes in a UUID-named subdirectory so the original filename
     /// survives: the ingesters use it as the title when the file carries
     /// none, and a file named after a UUID would title the item with one.
+    @discardableResult
     static func stageAndEnqueue(
         _ sourceURL: URL,
         as kind: StagedKind,
         repository: StowerRepository,
         container: URL
-    ) async throws {
+    ) async throws -> UUID {
         @Dependency(\.uuid)
         var uuid
         let pendingDir = container
@@ -240,7 +252,7 @@ public enum ShareIngestionClient {
             : sourceURL.lastPathComponent
         let destination = pendingDir.appendingPathComponent(filename)
         try FileManager.default.copyItem(at: sourceURL, to: destination)
-        try await repository.enqueueIngestionJob(kind.jobKind, destination.path)
+        return try await repository.enqueueSave(kind.jobKind, destination.path)
     }
 
     private static func bootstrappedRepository() throws -> StowerRepository {

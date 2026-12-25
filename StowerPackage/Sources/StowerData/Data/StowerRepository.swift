@@ -88,6 +88,11 @@ public struct StowerRepository: Sendable {
     public var saveReaderAppearanceSettings: @Sendable (ReaderAppearanceSettings) async throws -> Void
 
     public var enqueueIngestionJob: @Sendable (IngestionJob.Kind, String) async throws -> Void
+    /// Queues something the user is saving. Returns the job to follow with
+    /// `queuedSaveUpdates`: a save already waiting is not queued twice.
+    public var enqueueSave: @Sendable (IngestionJob.Kind, String) async throws -> UUID
+    /// How a queued save is going, now and after every change.
+    public var queuedSaveUpdates: @Sendable (UUID) -> AsyncThrowingStream<QueuedSaveProgress, any Error>
     public var claimNextIngestionJob: @Sendable (Date) async throws -> IngestionJob?
     public var claimNextIngestionJobOfKind: @Sendable (IngestionJob.Kind, Date) async throws -> IngestionJob?
     public var completeIngestionJob: @Sendable (UUID, Date) async throws -> Void
@@ -211,6 +216,8 @@ extension StowerRepository {
             loadReaderAppearanceSettings: { ReaderAppearanceSettings() },
             saveReaderAppearanceSettings: { _ in },
             enqueueIngestionJob: { _, _ in },
+            enqueueSave: { _, _ in throw RepositoryError.notBootstrapped },
+            queuedSaveUpdates: { _ in AsyncThrowingStream { $0.finish() } },
             claimNextIngestionJob: { _ in nil },
             claimNextIngestionJobOfKind: { _, _ in nil },
             completeIngestionJob: { _, _ in },
@@ -250,6 +257,8 @@ extension StowerRepository {
         // In-memory LRU cache shared across the live repository's closures so
         // opening a previously-read article skips the JSON decode.
         let documentCache = ReaderDocumentCache()
+
+        let enqueueSave = _enqueueSave(database: database)
 
         let baseLoadDocument = _loadReaderDocument(database: database)
         let cachedLoadDocument: @Sendable (UUID) async throws -> ReaderDocument? = { id in
@@ -372,7 +381,9 @@ extension StowerRepository {
             saveSettings: _saveSettings(database: database),
             loadReaderAppearanceSettings: _loadReaderAppearanceSettings(database: database),
             saveReaderAppearanceSettings: _saveReaderAppearanceSettings(database: database),
-            enqueueIngestionJob: _enqueueIngestionJob(database: database),
+            enqueueIngestionJob: { _ = try await enqueueSave($0, $1) },
+            enqueueSave: enqueueSave,
+            queuedSaveUpdates: _queuedSaveUpdates(database: database),
             claimNextIngestionJob: _claimNextIngestionJob(database: database),
             claimNextIngestionJobOfKind: _claimNextIngestionJobOfKind(database: database),
             completeIngestionJob: _completeIngestionJob(database: database),
