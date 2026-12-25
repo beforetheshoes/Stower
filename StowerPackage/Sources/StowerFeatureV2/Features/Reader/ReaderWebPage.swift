@@ -13,6 +13,7 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
     var openInlineEmbed: @MainActor (String) -> Void
     var toggleChrome: @MainActor () -> Void
     var reportProgress: @MainActor (ReaderProgressReport) -> Void = { _ in }
+    var playVideo: @MainActor () -> Void = {}
     /// Whether the page's own scripts run. Stower's always do.
     var runsPageScripts = true
 
@@ -45,6 +46,8 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
                 if let report = Self.progressReport(from: url) {
                     reportProgress(report)
                 }
+            case ReaderVideoCard.playHost:
+                playVideo()
             default:
                 break
             }
@@ -132,6 +135,10 @@ final class ReaderPagePool {
         if let scheme = URLScheme(ReaderCaptureArchive.scheme) {
             configuration.urlSchemeHandlers[scheme] = handler
         }
+        #if os(iOS)
+        // A video in an article plays where it is, not over the article.
+        configuration.mediaPlaybackBehavior = .allowsInlinePlayback
+        #endif
         let page = WebPage(configuration: configuration, navigationDecider: decider)
         captureHandlers.setObject(handler, forKey: page)
         contentControllers.setObject(configuration.userContentController, forKey: page)
@@ -204,6 +211,7 @@ enum ReaderWebPageFactory {
         openInlineEmbed: @MainActor @escaping (String) -> Void = { _ in },
         toggleChrome: @MainActor @escaping () -> Void = {},
         reportProgress: @MainActor @escaping (ReaderProgressReport) -> Void = { _ in },
+        playVideo: @MainActor @escaping () -> Void = {},
         runsPageScripts: Bool = true
     ) -> WebPage {
         ReaderPagePool.shared.take(
@@ -212,6 +220,7 @@ enum ReaderWebPageFactory {
                 openInlineEmbed: openInlineEmbed,
                 toggleChrome: toggleChrome,
                 reportProgress: reportProgress,
+                playVideo: playVideo,
                 runsPageScripts: runsPageScripts
             )
         )
@@ -538,6 +547,13 @@ enum ReaderWebPageFactory {
             })();
             """
         _ = try? await page.callJavaScript(script)
+    }
+
+    /// Makes the videos in a captured article playable. A structured
+    /// document has the script in it already.
+    @MainActor
+    static func installVideoCards(on page: WebPage) async {
+        _ = try? await page.callJavaScript(ReaderVideoCard.script)
     }
 
     @MainActor

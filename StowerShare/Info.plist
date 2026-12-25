@@ -20,6 +20,9 @@
 	<string>XPC!</string>
 	<key>CFBundleExecutable</key>
 	<string>StowerShare</string>
+	<!-- The scheme of the app this extension is inside: Debug has its own. -->
+	<key>StowerURLScheme</key>
+	<string>$(STOWER_URL_SCHEME)</string>
     <key>MinimumOSVersion</key>
     <string>27.0</string>
 	<key>NSExtension</key>

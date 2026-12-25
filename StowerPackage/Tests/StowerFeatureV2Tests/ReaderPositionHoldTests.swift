@@ -62,13 +62,19 @@ struct ReaderPositionHoldTests {
 
     /// Find in page and a tap on the status bar scroll the page without
     /// any event on it that says the reader asked.
-    @Test
+    @Test(.timeLimit(.minutes(1)))
     func aScrollThePageDidNotMakeItselfEndsTheHold() async throws {
         let page = try await loadedPage()
         await ReaderWebPageFactory.scrollToBlock(12, on: page)
         try await Task.sleep(for: .milliseconds(200))
-        _ = try await page.callJavaScript("window.scrollTo(0, 0);")
-        try await Task.sleep(for: .milliseconds(200))
+        // The page hears of the scroll with its next frame, which a busy Mac
+        // can take a while to get to.
+        _ = try await page.callJavaScript("""
+            await new Promise((resolve) => {
+              window.addEventListener('scroll', resolve, { once: true });
+              window.scrollTo(0, 0);
+            });
+            """)
 
         try await restyle(page, pushingContentDownBy: 900)
         try await Task.sleep(for: .milliseconds(400))
@@ -97,7 +103,10 @@ struct ReaderPositionHoldTests {
             <style>html,body{margin:0}</style></head>
             <body>\(blocks)\(ending)</body></html>
             """
-        let page = WebPage()
+        // The reader's own page, which takes the links its scripts report
+        // through. A plain page hands them to the Mac, and the Mac asks
+        // which app should open them.
+        let page = ReaderWebPageFactory.makePage { _ in }
         for try await event in page.load(
             Data(html.utf8),
             mimeType: "text/html",

@@ -57,6 +57,7 @@ extension StowerRepository {
                         uuid: uuid,
                         updateLocalStatus: localStatus(for: result.processingState)
                     )
+                    try recordSavedItem(db, itemID: unfinishedID)
                     if let sync = try SavedItemSyncTable.find(unfinishedID).fetchOne(db) {
                         let local = try SavedItemContentLocalTable.find(unfinishedID).fetchOne(db)
                         return toDomain(sync: sync, local: local)
@@ -70,6 +71,7 @@ extension StowerRepository {
                 let syncDraft = makeSyncDraft(id: itemID, result: result, now: now)
                 try SavedItemSyncTable.upsert { syncDraft }.execute(db)
                 try persistLocalContentAndCaches(db: db, itemID: itemID, result: result, now: now, uuid: uuid, updateLocalStatus: localStatus(for: result.processingState))
+                try recordSavedItem(db, itemID: itemID)
                 // Read back the just-written local row so the returned
                 // SavedItem carries the correct processingState (.ready)
                 // instead of defaulting to .queued from a nil local. Without
@@ -124,6 +126,17 @@ extension StowerRepository {
             try await database.write { db in
                 guard try SavedItemSyncTable.find(id).fetchOne(db) != nil else { return }
                 try persistLocalContentAndCaches(db: db, itemID: id, result: result, now: now, uuid: uuid, updateLocalStatus: localStatus(for: result.processingState))
+            }
+        }
+    }
+
+    static func _saveRenderFormat(database: any DatabaseWriter) -> @Sendable (UUID, RenderFormat) async throws -> Void {
+        { (id: UUID, format: RenderFormat) async throws in
+            try await database.write { db in
+                try SavedItemContentLocalTable
+                    .find(id)
+                    .update { $0.renderFormat = format.rawValue }
+                    .execute(db)
             }
         }
     }
@@ -227,6 +240,7 @@ extension StowerRepository {
                     uuid: uuid,
                     updateLocalStatus: ProvisionalContentStatus.capturePending
                 )
+                try recordSavedItem(db, itemID: itemID)
                 let local = try SavedItemContentLocalTable.find(itemID).fetchOne(db)
                 return toDomain(from: syncDraft, local: local, inferredContent: result.plainText)
             }

@@ -216,6 +216,34 @@ enum ReaderOriginalPageScript {
         })();
         """
 
+    /// Returns whether the first screen has neither a sentence nor a picture.
+    /// The label and the frame of an ad are neither.
+    static let looksBlank = """
+        const width = window.innerWidth || 390;
+        const height = window.innerHeight || 800;
+        const isOnScreen = (box) => box.bottom > 0 && box.top < height && box.right > 0 && box.left < width;
+        const isShown = (element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        for (const element of document.querySelectorAll('img, svg, canvas, video, iframe, object, model-viewer')) {
+          const box = element.getBoundingClientRect();
+          if (box.width < 100 || box.height < 100 || !isOnScreen(box) || !isShown(element)) continue;
+          if (element.localName === 'img' && !element.naturalWidth) continue;
+          if (/\\bad(vert\\w*)?\\b/i.test(`${element.title} ${element.ariaLabel || ''}`)) continue;
+          return false;
+        }
+        let letters = 0;
+        const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const text = texts.currentNode.data.trim();
+          if (!text || !isShown(texts.currentNode.parentElement)) continue;
+          const range = document.createRange();
+          range.selectNodeContents(texts.currentNode);
+          if (![...range.getClientRects()].some(isOnScreen)) continue;
+          letters += text.length;
+          if (letters >= 40) return false;
+        }
+        return true;
+        """
+
     /// Follows links to a place on the page. As links they would open the
     /// page's address in the browser.
     static let placeLinks = """

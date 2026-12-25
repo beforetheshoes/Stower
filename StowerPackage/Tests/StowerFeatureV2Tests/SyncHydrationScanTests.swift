@@ -342,7 +342,7 @@ struct LocalDataResetTests {
             )
             .fetchAll(db)
         }
-        #expect(localTables.count == 12)
+        #expect(localTables.count == 13)
 
         let id = UUID(1)
         let now = Date(timeIntervalSince1970: 1000)
@@ -375,6 +375,10 @@ struct LocalDataResetTests {
             try StoragePolicyLocalTable.insert { StoragePolicyLocalTable(id: id) }.execute(db)
             try OrphanCandidateLocalTable.insert {
                 OrphanCandidateLocalTable(key: "t:\(id)", tableName: "t", orphanID: id)
+            }
+            .execute(db)
+            try DismissedNoticeLocalTable.insert {
+                DismissedNoticeLocalTable(itemID: id, message: "m", dismissedAt: now)
             }
             .execute(db)
         }

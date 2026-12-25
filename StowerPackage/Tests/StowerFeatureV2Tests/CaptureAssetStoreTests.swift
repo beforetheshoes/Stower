@@ -170,7 +170,7 @@ struct CaptureAssetStoreTests {
         let clip = WebArchiveFixture.Resource(
             url: "https://example.com/clip.gif",
             mimeType: "image/gif",
-            data: try GIFFixture.gif()
+            data: try await GIFFixture.gif()
         )
         let archive = await CaptureArchiveMedia().compacted(
             try WebArchiveFixture.archive(html: #"<p>Body</p><img src="clip.gif">"#, resources: [clip])

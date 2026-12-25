@@ -13,6 +13,11 @@ struct RenderedArticleExtraction: Equatable, Sendable {
     var plainText: String
     var isInteractive: Bool
     var warnings: [String]
+
+    /// Whether the image at `source` is part of the article.
+    func shows(image source: String) -> Bool {
+        !source.isEmpty && readerHTML.contains(source.replacingOccurrences(of: "&", with: "&amp;"))
+    }
 }
 
 extension MozillaReadabilityResult {
@@ -166,6 +171,7 @@ enum RenderedArticleExtractor {
             try removeWhatPrecedesTitle(article, title: metadata.title)
         }
         try removePageControls(article, sourceURL: sourceURL)
+        try removeMarkedAds(article)
         try removeMarkedFurniture(article)
         try sanitize(article, sourceURL: sourceURL)
         try settleVideos(article)
@@ -192,7 +198,7 @@ enum RenderedArticleExtractor {
         guard articleText.count >= 40 || hasSemanticMedia else {
             throw URLIngestionError.noExtractableContent
         }
-        let isInteractive = try detectMeaningfulInteractivity(document, article: article)
+        let isInteractive = try isInteractive(document, prose: units(in: article).filter(\.isProse).map(\.text))
         let firstImage = try article.select("img[src]").array().first(where: couldBeHero)?.attr("abs:src")
 
         let title = metadata.title
@@ -442,7 +448,9 @@ enum RenderedArticleExtractor {
            let readabilityDocument = try? SwiftSoup.parseBodyFragment(content, sourceURL.absoluteString),
            let readabilityBody = readabilityDocument.body(),
            ((try? readabilityBody.text().count) ?? 0) >= 40 {
-            return try described(in: document, unlike: readabilityBody) ?? readabilityBody
+            return try whole(of: readabilityBody, in: document)
+                ?? described(in: document, unlike: readabilityBody)
+                ?? readabilityBody
         }
         let candidates = semantic.isEmpty ? fallback : semantic
         return candidates.max { ((try? score($0)) ?? -.infinity) < ((try? score($1)) ?? -.infinity) }
@@ -868,59 +876,6 @@ enum RenderedArticleExtractor {
             index += 1
         }
     }
-
-    /// Whether the page contains content the structured reader genuinely
-    /// cannot represent, in which case the article is stored as `.webView` and
-    /// opens as the raw archived page.
-    ///
-    /// This is a heavy call: `.webView` articles get no reader typography, no
-    /// theme, and are laid out at the width they were captured at — so on a
-    /// phone they arrive as a shrunken desktop page with all the site's own
-    /// chrome. It must therefore be reserved for pages that would be
-    /// *destroyed* by structured rendering, not merely pages that contain some
-    /// embedded media.
-    ///
-    /// `iframe`, `video` and `audio` used to force `.webView`, which was much
-    /// too broad — an ordinary essay with two embedded videos is still an
-    /// ordinary essay, and practically every modern article carries an iframe
-    /// somewhere. The structured reader already renders `.video` and `.embed`
-    /// blocks natively, so those are representable and no longer count.
-    ///
-    /// Nor does a long article with a chart in it: its words are what was
-    /// saved, and the page as it was is still one tap away.
-    private static func detectMeaningfulInteractivity(_ document: Document, article: Element) throws -> Bool {
-        let prose = try units(in: article).filter(\.isProse)
-        if prose.count >= 12, prose.reduce(0, { $0 + $1.text.count }) >= 3000 {
-            return false
-        }
-        // Canvas and model-viewer have no structured equivalent at all.
-        if !(try document.select("canvas,model-viewer").isEmpty()) {
-            return true
-        }
-        // Scripted or animated SVG — an interactive chart or simulation, as
-        // opposed to the icon SVGs every site ships.
-        if !(try document.select(animatedSVGSelector).isEmpty()) {
-            return true
-        }
-        // Data-visualisation toolkits. Restricted to charting libraries;
-        // `addEventListener('pointer` used to be a trigger here and matched
-        // the bundled JS of essentially every site with a carousel.
-        let scripts = try document.select("script").array()
-        return scripts.contains { script in
-            let source = ((try? script.attr("src")) ?? "") + script.data()
-            return visualizationLibraryHints.contains { source.localizedCaseInsensitiveContains($0) }
-        }
-    }
-
-    private static let animatedSVGSelector = [
-        "svg [onclick]", "svg script", "svg animate", "svg animateTransform",
-        "svg animateMotion", "svg set", "svg[role=application]",
-    ].joined(separator: ",")
-
-    private static let visualizationLibraryHints = [
-        "d3.js", "d3.min.js", "/d3/", "three.js", "three.min.js", "chart.js",
-        "chartjs", "highcharts", "plotly", "vega", "observablehq", "webgl",
-    ]
 
     private static func makeHeader(title: String, deck: String?, author: String?, published: String?, siteName: String?) -> String {
         let site = siteName.map { "<p class=\"stower-site\">\(escapeHTML($0))</p>" } ?? ""

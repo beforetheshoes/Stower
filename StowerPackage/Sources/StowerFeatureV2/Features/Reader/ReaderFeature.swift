@@ -42,6 +42,9 @@ public struct ReaderFeature {
         /// Non-idle while an offloaded item's content is being restored from
         /// iCloud (or reinstalled from local capture chunks).
         public var offloadRestore: OffloadRestoreState = .idle
+        /// What the article is missing, if it could not be saved whole.
+        public var notice: ReaderNotice?
+        @Presents public var alert: AlertState<Action.Alert>?
         @Presents public var inlineEmbedURL: InlineEmbedFeature.State?
         public var textEditor: TextEditorState?
 
@@ -72,6 +75,9 @@ public struct ReaderFeature {
         public var hasInteractiveContent: Bool {
             item?.renderFormat == .webView
         }
+
+        /// Whether the saved page has been judged by the current rules.
+        var isFormatChecked = false
 
         public var canEditTextSource: Bool {
             guard let item else { return false }
@@ -173,6 +179,10 @@ public struct ReaderFeature {
         /// or failed.
         case contentStatusChanged(ItemContentStatus)
         case finishedCaptureLoaded(SavedItem, ReaderDocument?, String?)
+        case noticeLoaded(ReaderNotice)
+        case noticeCloseButtonTapped
+        case missingContentButtonTapped
+        case alert(PresentationAction<Alert>)
         case restoreOffloadedContent
         case offloadRestoreFinished(String?)
 
@@ -209,6 +219,11 @@ public struct ReaderFeature {
         case switchRenderMode(RenderFormat)
         case loadDisplayPreference
         case displayPreferenceLoaded(RenderFormat?)
+        /// Whether the saved page has something in its article that Reader
+        /// View cannot show.
+        case formatChecked(isInteractive: Bool)
+        /// The original page came up blank, or never came up.
+        case originalPageUnreadable
 
         /// Emitted by the reader view when the top-visible block changes.
         /// Triggers a debounced save of the reading position.
@@ -226,6 +241,10 @@ public struct ReaderFeature {
         case doneTapped
         case delegate(Delegate)
 
+        public enum Alert: Equatable {
+            case refreshButtonTapped
+        }
+
         public enum Delegate: Equatable {
             case done(itemID: UUID, wasUnread: Bool)
             /// The reader scrolled to the end of an unread article and marked
@@ -236,13 +255,14 @@ public struct ReaderFeature {
         }
     }
 
-    private enum CancelID {
+    enum CancelID {
         case appearanceSave
         case readingProgressSave
         case progressUpdates
         case articleRefresh
         case contentStatus
         case finishedCapture
+        case notice
         case offloadRestore
     }
 
@@ -306,7 +326,8 @@ public struct ReaderFeature {
                     state.currentBlockIndex = state.item?.lastReadBlockIndex ?? 0
                     return .merge(
                         .send(.speech(.loadPreferences)),
-                        .send(.loadDisplayPreference)
+                        .send(.loadDisplayPreference),
+                        loadNotice(&state)
                     )
                 }
 
@@ -316,6 +337,7 @@ public struct ReaderFeature {
                 let needsItem = state.item == nil
                 return .merge(
                     .send(.speech(.loadPreferences)),
+                    loadNotice(&state),
                     .run { [id = state.itemID] send in
                         do {
                             // Only load item from DB if not already provided
@@ -335,7 +357,11 @@ public struct ReaderFeature {
 
             case let .loaded(item, document, sourceHTML):
                 state.isLoading = false
-                if let item { state.item = item }
+                var noticeEffect: EffectOf<Self> = .none
+                if let item {
+                    state.item = item
+                    noticeEffect = loadNotice(&state)
+                }
                 state.document = document
                 state.contents = ReaderContentsEntry.entries(for: document)
                 state.sourceHTML = sourceHTML
@@ -347,8 +373,9 @@ public struct ReaderFeature {
                     progressUpdatesEffect(),
                     contentStatusEffect(itemID: state.itemID),
                     .send(.ai(.appeared(itemID: state.itemID))),
-                    .send(.loadDisplayPreference),
-                    .send(.restoreOffloadedContent)
+                    state.isChoosingFormat ? chooseFormat(state) : .send(.loadDisplayPreference),
+                    .send(.restoreOffloadedContent),
+                    noticeEffect
                 )
 
             case .contentStatusChanged(let status):
@@ -360,7 +387,7 @@ public struct ReaderFeature {
                 if status.isProvisional {
                     state.item?.processingState = status.processingState
                     state.item?.processingError = status.processingError
-                    return .cancel(id: CancelID.finishedCapture)
+                    return .merge(.cancel(id: CancelID.finishedCapture), loadNotice(&state))
                 }
                 guard status.processingState != item.processingState
                     || status.processingError != item.processingError
@@ -378,19 +405,41 @@ public struct ReaderFeature {
                 let position = state.pendingProgressBlockIndex ?? state.currentBlockIndex ?? 0
                 let moved = ReaderPositionMapping.index(of: position, in: state.document, movedTo: document)
                 let isRead = state.item?.isRead ?? item.isRead
-                state.item = item
+                state.replaceItem(with: item)
                 state.item?.isRead = isRead
                 state.item?.lastReadBlockIndex = moved > 0 ? moved : nil
                 state.currentBlockIndex = moved
                 state.document = document
                 state.contents = ReaderContentsEntry.entries(for: document)
                 state.sourceHTML = sourceHTML
-                guard moved != position else { return .none }
+                let noticeEffect = loadNotice(&state)
+                guard moved != position else { return noticeEffect }
                 state.pendingProgressBlockIndex = nil
                 return .merge(
+                    noticeEffect,
                     .cancel(id: CancelID.readingProgressSave),
                     .send(.saveReadingProgress(moved))
                 )
+
+            case .noticeLoaded(let notice):
+                state.notice = notice
+                return .none
+
+            case .noticeCloseButtonTapped:
+                guard let notice = state.notice else { return .none }
+                state.notice?.isDismissed = true
+                return saveDismissal(of: notice, itemID: state.itemID)
+
+            case .missingContentButtonTapped:
+                guard let notice = state.notice else { return .none }
+                state.alert = .incompleteArticle(notice)
+                return .none
+
+            case .alert(.presented(.refreshButtonTapped)):
+                return .send(.retryExtractionTapped)
+
+            case .alert:
+                return .none
 
             case .restoreOffloadedContent:
                 guard let item = state.item,
@@ -423,6 +472,7 @@ public struct ReaderFeature {
 
             case .failed(let error):
                 state.isLoading = false
+                state.isFormatChecked = true
                 state.errorMessage = error
                 return .none
 
@@ -695,7 +745,7 @@ public struct ReaderFeature {
 
             case .retryFinished(let item):
                 if let item {
-                    state.item = item
+                    state.replaceItem(with: item)
                     return .send(.load)
                 } else {
                     state.isLoading = false
@@ -748,6 +798,22 @@ public struct ReaderFeature {
             case .displayPreferenceLoaded(let format):
                 if state.renderModeOverride == nil {
                     state.renderModeOverride = format
+                }
+                return .none
+
+            case .formatChecked(let isInteractive):
+                state.isFormatChecked = true
+                if !isInteractive {
+                    state.item?.renderFormat = .structuredV1
+                }
+                return .none
+
+            case .originalPageUnreadable:
+                // For this visit only. A page that was asked for stays, and
+                // so does one that has no text to show instead.
+                if state.renderModeOverride == nil, state.item?.captureVersion ?? 0 > 0,
+                   state.document?.blocks.isEmpty == false {
+                    state.renderModeOverride = .structuredV1
                 }
                 return .none
 
@@ -858,6 +924,7 @@ public struct ReaderFeature {
                 return .none
             }
         }
+        .ifLet(\.$alert, action: \.alert)
         .ifLet(\.$inlineEmbedURL, action: \.inlineEmbedURL) {
             InlineEmbedFeature()
         }
@@ -922,76 +989,5 @@ public struct ReaderFeature {
             }
         }
         .cancellable(id: CancelID.progressUpdates, cancelInFlight: true)
-    }
-
-    /// Follows the open article's row, so that one opened while it was still
-    /// being saved turns into its finished capture in front of the reader.
-    private func contentStatusEffect(itemID: UUID) -> EffectOf<Self> {
-        let repository = self.repository
-        let clock = self.continuousClock
-        return .run { send in
-            while true {
-                do {
-                    for try await status in repository.contentStatusUpdates(itemID) {
-                        await send(.contentStatusChanged(status))
-                    }
-                    return
-                } catch where error.isDatabaseSuspension {
-                    // The app is in the background; take it up again after.
-                    try await clock.sleep(for: .seconds(1))
-                }
-            }
-        }
-        .cancellable(id: CancelID.contentStatus, cancelInFlight: true)
-    }
-
-    /// Loads what a save produced once it has been quiet for a moment:
-    /// the document and the offline copy are recorded one after the other,
-    /// and the page should only be replaced once.
-    private func loadFinishedCapture(itemID: UUID) -> EffectOf<Self> {
-        let repository = self.repository
-        let clock = self.continuousClock
-        return .run { send in
-            try await clock.sleep(for: .seconds(1))
-            guard let item = try await repository.loadItem(itemID) else { return }
-            async let document = repository.loadReaderDocument(itemID)
-            async let sourceHTML = repository.loadSourceHTML(itemID)
-            try await send(.finishedCaptureLoaded(item, document, sourceHTML))
-        } catch: { error, _ in
-            // The text on screen stays; it is replaced on the next opening.
-            guard !error.isDatabaseSuspension else { return }
-            reportIssue(error)
-        }
-        .cancellable(id: CancelID.finishedCapture, cancelInFlight: true)
-    }
-}
-
-@Reducer
-public struct InlineEmbedFeature {
-    public init() {}
-
-    @ObservableState
-    public struct State: Equatable {
-        public var url: URL
-
-        public init(url: URL) {
-            self.url = url
-        }
-    }
-
-    public enum Action: Equatable {
-        case close
-    }
-
-    @Dependency(\.dismiss)
-    var dismiss
-
-    public var body: some ReducerOf<Self> {
-        Reduce { _, action in
-            switch action {
-            case .close:
-                return .run { [dismiss] _ in await dismiss() }
-            }
-        }
     }
 }

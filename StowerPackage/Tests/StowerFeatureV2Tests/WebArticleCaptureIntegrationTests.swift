@@ -169,11 +169,97 @@ struct WebArticleCaptureIntegrationTests {
         #expect(captured.ingestion.processingState == .ready)
     }
 
+    /// Ad slots in and around the article are filled again and again, and a
+    /// player counts the seconds. None of it is part of the article.
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageThatOnlyChangesAroundItsArticleIsNotCalledUnfinished() async throws {
+        let page = pageOfText(script: """
+            const add = (parent, name, className) => {
+              const element = document.createElement(name);
+              element.className = className;
+              return parent.appendChild(element);
+            };
+            const slot = add(document.querySelector('article'), 'div', 'advertisement');
+            const sidebar = add(document.body, 'aside', 'sidebar');
+            const clock = add(document.body, 'div', 'player-time');
+            let ticks = 0;
+            setInterval(() => {
+              ticks += 1;
+              clock.textContent = 'Playing for ' + 'a while, '.repeat(ticks);
+              for (const parent of [slot, sidebar]) add(parent, 'span', 'offer').textContent = 'Buy this now';
+            }, 100);
+            """)
+        let captured = try await capture(["/": page])
+        #expect(captured.processingError == nil)
+        #expect(captured.processingState == .ready)
+        #expect(captured.plainText.contains("The surveyor cut a mark"))
+        #expect(!captured.plainText.contains("Buy this now"))
+    }
+
+    /// Captures a site's first page, giving it a few seconds to load.
+    @MainActor
+    private func capture(_ pages: [String: LocalSite.Page]) async throws -> IngestionResult {
+        let site = try LocalSite(pages)
+        let address = try await site.start()
+        defer { site.stop() }
+        let captured = try await WebArticleCaptureSession.capture(address, loadTimeout: .seconds(4))
+        try? FileManager.default.removeItem(at: captured.artifact.stagedPackageURL.deletingLastPathComponent())
+        return captured.ingestion
+    }
+
+    /// One ad and one tracker that never answer keep the page loading long
+    /// after the article is there.
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageKeptLoadingByItsAdsIsNotCalledUnfinished() async throws {
+        let page = pageOfText(script: """
+            const frame = document.createElement('iframe');
+            frame.src = '/ad';
+            const tracker = new Image(1, 1);
+            tracker.src = '/tracker?a=1&b=2';
+            document.body.append(frame, tracker);
+            """)
+        let unanswered = LocalSite.Page(isHeldOpen: true)
+        let captured = try await capture(["/": page, "/ad": unanswered, "/tracker?a=1&b=2": unanswered])
+        #expect(captured.processingError == nil)
+        #expect(captured.processingState == .ready)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func anArticleImageThatNeverArrivesIsReported() async throws {
+        let page = pageOfText(script: """
+            const photo = new Image(640, 480);
+            photo.src = '/photo?a=1&b=2';
+            document.querySelector('article p').after(photo);
+            """)
+        let captured = try await capture(["/": page, "/photo?a=1&b=2": LocalSite.Page(isHeldOpen: true)])
+        #expect(captured.processingError == "Some images had not finished loading when the page was saved.")
+        #expect(captured.processingState == .partial)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    @MainActor
+    func aPageWhoseTextIsCutOffIsSavedAsUnfinished() async throws {
+        var page = pageOfText(script: "")
+        page.body = try #require(page.body.components(separatedBy: "</article>").first)
+        page.isHeldOpen = true
+        let captured = try await capture(["/": page])
+        #expect(captured.processingError?.contains("did not finish loading") == true)
+        #expect(captured.processingState == .partial)
+        #expect(captured.plainText.contains("The surveyor cut a mark"))
+    }
+
     @Test(.timeLimit(.minutes(2)))
     @MainActor
     func aPageThatNeverStopsChangingIsSavedAsUnfinished() async throws {
         let page = pageOfText(script: """
-            setInterval(() => document.querySelector('article').append(document.createElement('hr')), 100);
+            setInterval(() => {
+              const paragraph = document.createElement('p');
+              paragraph.textContent = 'Then the surveyor walked on to the next wall, and cut another mark.';
+              document.querySelector('article').append(paragraph);
+            }, 100);
             """)
         let site = try LocalSite(["/": page])
         let address = try await site.start()
@@ -226,7 +312,7 @@ struct WebArticleCaptureIntegrationTests {
     @Test(.timeLimit(.minutes(2)))
     @MainActor
     func largeAnimationsAreSavedAsVideoInBothArchives() async throws {
-        let gif = try GIFFixture.gif()
+        let gif = try await GIFFixture.gif()
         let server = try SlowImageServer(imageDelay: .zero, animation: gif)
         let port = try await server.start()
         defer { server.stop() }

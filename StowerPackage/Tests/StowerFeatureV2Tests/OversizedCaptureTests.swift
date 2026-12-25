@@ -13,7 +13,8 @@ struct OversizedCaptureTests {
 
     private func image(_ name: String, _ byteCount: Int) -> WebArchiveFixture.Resource {
         // Random, as a photo is to a compressor.
-        let data = Data((0..<byteCount).map { _ in UInt8.random(in: 0...255) })
+        var data = Data(count: byteCount)
+        data.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, $0.count) }
         return .init(url: "https://example.com/\(name)", mimeType: "image/jpeg", data: data)
     }
 

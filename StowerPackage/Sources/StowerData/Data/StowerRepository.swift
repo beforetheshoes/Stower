@@ -26,9 +26,15 @@ public struct StowerRepository: Sendable {
     ) async throws -> Void
     /// Where an item's local content stands, now and after every change.
     public var contentStatusUpdates: @Sendable (UUID) -> AsyncThrowingStream<ItemContentStatus, any Error>
+    /// The notice about an incomplete article that was closed on this device.
+    public var dismissedNotice: @Sendable (_ itemID: UUID) async throws -> String?
+    /// Remembers that the notice with this message was closed.
+    public var dismissNotice: @Sendable (_ itemID: UUID, _ message: String) async throws -> Void
     public var updateItemFromIngestion: @Sendable (UUID, IngestionResult) async throws -> SavedItem?
     public var hydrateItemContent: @Sendable (UUID, IngestionResult) async throws -> Void
     public var updateLocalContentStatus: @Sendable (UUID, String, String?) async throws -> Void
+    /// Changes how a saved article opens on this device. Not synced.
+    public var saveRenderFormat: @Sendable (UUID, RenderFormat) async throws -> Void
     /// Gives the articles whose refresh ended with an earlier run of the app,
     /// before this date, the state they had. Returns how many there were.
     public var settleInterruptedRefreshes: @Sendable (Date) async throws -> Int
@@ -88,6 +94,11 @@ public struct StowerRepository: Sendable {
     public var saveReaderAppearanceSettings: @Sendable (ReaderAppearanceSettings) async throws -> Void
 
     public var enqueueIngestionJob: @Sendable (IngestionJob.Kind, String) async throws -> Void
+    /// Queues something the user is saving. Returns the job to follow with
+    /// `queuedSaveUpdates`: a save already waiting is not queued twice.
+    public var enqueueSave: @Sendable (IngestionJob.Kind, String) async throws -> UUID
+    /// How a queued save is going, now and after every change.
+    public var queuedSaveUpdates: @Sendable (UUID) -> AsyncThrowingStream<QueuedSaveProgress, any Error>
     public var claimNextIngestionJob: @Sendable (Date) async throws -> IngestionJob?
     public var claimNextIngestionJobOfKind: @Sendable (IngestionJob.Kind, Date) async throws -> IngestionJob?
     public var completeIngestionJob: @Sendable (UUID, Date) async throws -> Void
@@ -174,9 +185,12 @@ extension StowerRepository {
             createProvisionalItem: { _ in nil },
             markProvisionalCapture: { _, _ in },
             contentStatusUpdates: { _ in AsyncThrowingStream { $0.finish() } },
+            dismissedNotice: { _ in nil },
+            dismissNotice: { _, _ in },
             updateItemFromIngestion: { _, _ in nil },
             hydrateItemContent: { _, _ in },
             updateLocalContentStatus: { _, _, _ in },
+            saveRenderFormat: { _, _ in },
             settleInterruptedRefreshes: { _ in 0 },
             loadReaderDocument: { _ in nil },
             loadEditableTextSource: { _ in nil },
@@ -211,6 +225,8 @@ extension StowerRepository {
             loadReaderAppearanceSettings: { ReaderAppearanceSettings() },
             saveReaderAppearanceSettings: { _ in },
             enqueueIngestionJob: { _, _ in },
+            enqueueSave: { _, _ in throw RepositoryError.notBootstrapped },
+            queuedSaveUpdates: { _ in AsyncThrowingStream { $0.finish() } },
             claimNextIngestionJob: { _ in nil },
             claimNextIngestionJobOfKind: { _, _ in nil },
             completeIngestionJob: { _, _ in },
@@ -250,6 +266,8 @@ extension StowerRepository {
         // In-memory LRU cache shared across the live repository's closures so
         // opening a previously-read article skips the JSON decode.
         let documentCache = ReaderDocumentCache()
+
+        let enqueueSave = _enqueueSave(database: database)
 
         let baseLoadDocument = _loadReaderDocument(database: database)
         let cachedLoadDocument: @Sendable (UUID) async throws -> ReaderDocument? = { id in
@@ -333,9 +351,12 @@ extension StowerRepository {
             createProvisionalItem: cachedCreateProvisionalItem,
             markProvisionalCapture: _markProvisionalCapture(database: database),
             contentStatusUpdates: _contentStatusUpdates(database: database),
+            dismissedNotice: _dismissedNotice(database: database),
+            dismissNotice: _dismissNotice(database: database),
             updateItemFromIngestion: cachedUpdateFromIngestion,
             hydrateItemContent: cachedHydrateItemContent,
             updateLocalContentStatus: _updateLocalContentStatus(database: database),
+            saveRenderFormat: _saveRenderFormat(database: database),
             settleInterruptedRefreshes: _settleInterruptedRefreshes(database: database),
             loadReaderDocument: cachedLoadDocument,
             loadEditableTextSource: loadEditableTextSource,
@@ -372,7 +393,9 @@ extension StowerRepository {
             saveSettings: _saveSettings(database: database),
             loadReaderAppearanceSettings: _loadReaderAppearanceSettings(database: database),
             saveReaderAppearanceSettings: _saveReaderAppearanceSettings(database: database),
-            enqueueIngestionJob: _enqueueIngestionJob(database: database),
+            enqueueIngestionJob: { _ = try await enqueueSave($0, $1) },
+            enqueueSave: enqueueSave,
+            queuedSaveUpdates: _queuedSaveUpdates(database: database),
             claimNextIngestionJob: _claimNextIngestionJob(database: database),
             claimNextIngestionJobOfKind: _claimNextIngestionJobOfKind(database: database),
             completeIngestionJob: _completeIngestionJob(database: database),

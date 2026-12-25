@@ -24,6 +24,7 @@ extension StowerRepository {
                 try ItemStorageLocalTable.delete().execute(db)
                 try StoragePolicyLocalTable.delete().execute(db)
                 try OrphanCandidateLocalTable.delete().execute(db)
+                try DismissedNoticeLocalTable.delete().execute(db)
             }
         }
     }

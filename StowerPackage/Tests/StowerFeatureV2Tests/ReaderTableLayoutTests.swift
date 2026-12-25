@@ -12,6 +12,8 @@ struct ReaderTableLayoutTests {
     @Test
     func aWideTableScrollsInsteadOfBreakingItsWords() async throws {
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let links = LinkCatcher()
+        view.navigationDelegate = links
         let table = """
             | Product | Key Features | Materials | Strength/Durability | Price |
             |---|---|---|---|---|
@@ -50,6 +52,28 @@ struct ReaderTableLayoutTests {
         // The table scrolls, and the page does not.
         #expect(try await view.evaluateJavaScript("(t => t.scrollWidth > t.clientWidth)(document.querySelector('table'))") as? Bool == true)
         #expect(try await view.evaluateJavaScript("document.body.scrollWidth <= innerWidth") as? Bool == true)
+
+        // The page reports the reading position by following a link. It has
+        // to end here: macOS would ask which app should open it.
+        while links.caught == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(links.caught?.scheme == "stower-reader")
+    }
+}
+
+/// Lets the page itself load, and takes any link it follows.
+@MainActor
+private final class LinkCatcher: NSObject, WKNavigationDelegate {
+    private(set) var caught: URL?
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url, url.scheme != "about" else { return .allow }
+        caught = url
+        return .cancel
     }
 }
 #endif

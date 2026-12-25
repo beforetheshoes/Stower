@@ -8,10 +8,15 @@ import WebKit
 /// transitions from sharing a page while SwiftUI dismantles the previous view.
 @MainActor
 @Observable
-private final class ReaderWebViewSession {
+final class ReaderWebViewSession {
     struct LoadKey: Hashable {
         let contentVersion: Int
         let itemID: UUID
+    }
+
+    struct ShownPage: Identifiable {
+        let page: WebPage
+        var id: ObjectIdentifier { ObjectIdentifier(page) }
     }
 
     var archiveServer: LocalArchiveServer?
@@ -28,9 +33,23 @@ private final class ReaderWebViewSession {
     /// the reader never paints a blank page or a mid-load jump.
     var isRevealed = false
     var loadKey: LoadKey?
+    var showsOriginal = false
     var page: WebPage?
+    /// The page this one takes the place of, on screen until this one is
+    /// ready, so that a finished save does not blank what is being read.
+    private(set) var previousPage: WebPage?
 
-    func beginLoading(_ key: LoadKey) {
+    /// The pages to show, the one being loaded last and on top.
+    func shownPages() -> [ShownPage] {
+        [previousPage, page].compactMap { $0.map(ShownPage.init) }
+    }
+
+    func beginLoading(_ key: LoadKey, keepingPage: Bool) {
+        if !keepingPage {
+            previousPage = nil
+        } else if isRevealed {
+            previousPage = page
+        }
         ReaderProgressCoordinator.shared.unregister(page)
         archiveServer?.stop()
         archiveServer = nil
@@ -49,12 +68,24 @@ private final class ReaderWebViewSession {
         isRevealed = false
         loadKey = nil
         page = nil
+        previousPage = nil
+    }
+
+    func reveal() {
+        isRevealed = true
+        previousPage = nil
+    }
+
+    /// Starts the video the reader tapped, now that its player is ready.
+    func playVideo() {
+        guard let page else { return }
+        Task { await ReaderVideoCard.play(on: page) }
     }
 
     /// Forwards a position report from the page's runtime, ignoring reports
     /// from a page that is no longer this session's.
     func reportProgress(_ report: ReaderProgressReport) {
-        guard let page else { return }
+        guard let page, previousPage == nil else { return }
         ReaderProgressCoordinator.shared.report(report, from: page)
     }
 }
@@ -94,6 +125,10 @@ public struct ReaderWebView: View {
     let runsPageScripts: Bool
     let onOpenInlineEmbed: ((String) -> Void)?
     let onContentTap: (() -> Void)?
+    /// Called when an original page has nothing to show for itself.
+    let onUnreadable: (() -> Void)?
+    /// Told how far the page is scrolled, in points from its top.
+    let onScroll: ((CGFloat) -> Void)?
 
     @State private var session = ReaderWebViewSession()
     @Environment(\.openURL)
@@ -117,7 +152,9 @@ public struct ReaderWebView: View {
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
-        onContentTap: (() -> Void)? = nil
+        onContentTap: (() -> Void)? = nil,
+        onScroll: ((CGFloat) -> Void)? = nil,
+        onUnreadable: (() -> Void)? = nil
     ) {
         self.init(
             source: { .ready(html()) },
@@ -136,7 +173,9 @@ public struct ReaderWebView: View {
             contents: contents,
             runsPageScripts: runsPageScripts,
             onOpenInlineEmbed: onOpenInlineEmbed,
-            onContentTap: onContentTap
+            onContentTap: onContentTap,
+            onScroll: onScroll,
+            onUnreadable: onUnreadable
         )
     }
 
@@ -160,7 +199,9 @@ public struct ReaderWebView: View {
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
-        onContentTap: (() -> Void)? = nil
+        onContentTap: (() -> Void)? = nil,
+        onScroll: ((CGFloat) -> Void)? = nil,
+        onUnreadable: (() -> Void)? = nil
     ) {
         self.htmlSourceProvider = source
         self.sourceURL = sourceURL
@@ -179,6 +220,8 @@ public struct ReaderWebView: View {
         self.runsPageScripts = runsPageScripts
         self.onOpenInlineEmbed = onOpenInlineEmbed
         self.onContentTap = onContentTap
+        self.onUnreadable = onUnreadable
+        self.onScroll = onScroll
     }
 
     public var body: some View {
@@ -192,18 +235,23 @@ public struct ReaderWebView: View {
         ZStack {
             appearance.backgroundColor
 
-            if let page = session.page {
-                WebView(page)
+            ForEach(session.shownPages()) { shown in
+                WebView(shown.page)
                     .webViewContentBackground(.hidden)
                     // Blur text as it scrolls under the status bar and the
                     // Liquid Glass toolbar instead of drawing through them.
                     .scrollEdgeEffectStyle(.soft, for: .top)
-                    .opacity(session.isRevealed ? 1 : 0)
+                    .webViewOnScrollGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.contentOffset.y + geometry.contentInsets.top
+                    } action: { _, newOffset in
+                        onScroll?(newOffset)
+                    }
+                    .opacity(session.isRevealed || shown.page !== session.page ? 1 : 0)
             }
 
             // Heavy original pages can take seconds to load; show a spinner
             // only once the wait is long enough to notice.
-            if !session.isRevealed {
+            if !session.isRevealed, session.previousPage == nil {
                 RevealProgressView()
             }
         }
@@ -275,6 +323,7 @@ public struct ReaderWebView: View {
             // Captured articles carry no runtime of their own.
             await ReaderWebPageFactory.installReaderRuntime(on: page)
             await ReaderWebPageFactory.installProgressReporter(on: page)
+            await ReaderWebPageFactory.installVideoCards(on: page)
         }
         if isWebViewFormat {
             await ReaderWebPageFactory.installHorizontalScrollLock(on: page)
@@ -299,11 +348,21 @@ public struct ReaderWebView: View {
         } else {
             session.hasRestoredPosition = true
         }
+        let isBlank = if isWebViewFormat, onUnreadable != nil {
+            await ReaderOriginalPage.looksBlank(page)
+        } else {
+            false
+        }
         guard session.loadKey == loadKey, session.page === page else { return }
+        if isBlank {
+            onUnreadable?()
+        }
 
         ReaderProgressCoordinator.shared.register(page)
-        withAnimation(.easeOut(duration: 0.18)) {
-            session.isRevealed = true
+        // Over an earlier page there is nothing to fade in from: the photo
+        // both of them show would dim and come back.
+        withAnimation(session.previousPage == nil ? .easeOut(duration: 0.18) : nil) {
+            session.reveal()
         }
     }
 
@@ -314,7 +373,13 @@ public struct ReaderWebView: View {
             ReaderProgressCoordinator.shared.register(session.page)
             return
         }
-        session.beginLoading(loadKey)
+        // Another article, or this one's original page, is not a newer copy
+        // of what is on screen.
+        session.beginLoading(
+            loadKey,
+            keepingPage: session.loadKey?.itemID == itemID && session.showsOriginal == isWebViewFormat
+        )
+        session.showsOriginal = isWebViewFormat
 
         let hasArchive = AssetArchiver.archiveExists(for: itemID)
         session.hasArchive = hasArchive
@@ -344,6 +409,7 @@ public struct ReaderWebView: View {
                 openInlineEmbed: { openEmbed($0) },
                 toggleChrome: { toggleChrome() },
                 reportProgress: { [session] report in session.reportProgress(report) },
+                playVideo: { [session] in session.playVideo() },
                 runsPageScripts: runsPageScripts
             )
         }
@@ -362,7 +428,10 @@ public struct ReaderWebView: View {
             }
             if let unpacked, let handler = ReaderPagePool.shared.captureHandler(for: newPage) {
                 handler.serve(unpacked.resources)
-                await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: baseURL), for: loadKey)
+                // Every address in the page is already a full one, so where
+                // it is loaded matters only to a player.
+                let pageURL = ReaderVideoCard.isPresent(in: unpacked.html) ? ReaderVideoCard.pageURL : baseURL
+                await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: pageURL), for: loadKey)
             } else {
                 await show(
                     newPage,
@@ -392,21 +461,16 @@ public struct ReaderWebView: View {
             session.archiveServer = server
             await show(newPage, loading: newPage.load(URLRequest(url: loadURL)), for: loadKey)
         } else {
-            // Structured / HTML-fallback path.
-            //
-            // YouTube-card documents contain an iframe that loads
-            // youtube-nocookie.com/embed/…. If we hand WKWebView the HTML
-            // via `load(html:baseURL:)` with the item's sourceURL as the
-            // base, the document's origin becomes youtube.com — and
-            // YouTube's embed player rejects what then looks like a
-            // youtube.com page embedding its own videos (error 152-4).
-            // Serving the HTML through the same `LocalArchiveServer` used
-            // for archived pages gives the document a legitimate
-            // `http://localhost:PORT` origin, and the embed player
-            // accepts it. Non-YouTube structured articles go through the
-            // same path too for consistency — the server startup cost is
-            // ~10ms, well below perceivable latency.
-            if let (loadURL, server) = await Self.prepareStructuredServer(
+            // Structured / HTML-fallback path. Served by `LocalArchiveServer`
+            // because the pictures of a PDF or a book are files next to the
+            // page; the startup cost is ~10ms, well below perceivable latency.
+            // A page with a video on it has no such files, and has to be at
+            // an address of its own for the player.
+            if ReaderVideoCard.isPresent(in: currentHTML) {
+                let newPage = makePage()
+                let navigation = newPage.load(html: currentHTML, baseURL: ReaderVideoCard.pageURL)
+                await show(newPage, loading: navigation, for: loadKey)
+            } else if let (loadURL, server) = await Self.prepareStructuredServer(
                 html: currentHTML,
                 itemID: currentItemID
             ) {
@@ -420,9 +484,8 @@ public struct ReaderWebView: View {
             } else {
                 guard Task.isCancelled == false, session.loadKey == loadKey else { return }
                 // Fallback: if the scratch dir write or server start fails,
-                // fall back to the original in-memory load so the reader
-                // still shows content (the only thing we lose is YouTube
-                // embed playback on that particular open).
+                // fall back to an in-memory load so the reader still shows
+                // content.
                 let base = currentSourceURL.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
                 let newPage = makePage()
                 await show(newPage, loading: newPage.load(html: currentHTML, baseURL: base), for: loadKey)
@@ -444,6 +507,13 @@ public struct ReaderWebView: View {
         for loadKey: ReaderWebViewSession.LoadKey
     ) async where Navigation.Element == WebPage.NavigationEvent {
         session.page = page
+        let patience = Task { [onUnreadable, session] in
+            try await Task.sleep(for: ReaderOriginalPage.patience)
+            if isWebViewFormat, session.loadKey == loadKey, !session.isRevealed {
+                onUnreadable?()
+            }
+        }
+        defer { patience.cancel() }
         do {
             for try await event in navigation where event == .finished {
                 break

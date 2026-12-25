@@ -48,6 +48,15 @@ enum ReaderOriginalPage {
         )
     }
 
+    /// How long a page may take before Reader View is shown instead.
+    static let patience = Duration.seconds(20)
+
+    /// Whether the first screen of `page` has neither a sentence nor a
+    /// picture on it, as when a full-screen ad was saved without its ad.
+    static func looksBlank(_ page: WebPage) async -> Bool {
+        await (try? page.callJavaScript(ReaderOriginalPageScript.looksBlank)) as? Bool ?? false
+    }
+
     // MARK: - Rules
 
     private static let blocked = ["^https?://", "^wss?://"].map {

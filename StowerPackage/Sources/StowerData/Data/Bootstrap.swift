@@ -302,6 +302,19 @@ public enum StowerDatabase {
                 ON "savedItemContentLocalTables"("localStatus", "updatedAt", "itemID")
                 """#)
         }
+        migrator.registerMigration("add-ingestion-job-item") { db in
+            // Which article a save became, so that it can be opened by
+            // whoever queued it (see `QueuedSaveProgress`).
+            try #sql(#"ALTER TABLE "ingestionJobLocalTables" ADD COLUMN "itemID" TEXT"#).execute(db)
+        }
+        migrator.registerMigration("add-dismissed-notices") { db in
+            try db.execute(sql: #"""
+                CREATE TABLE IF NOT EXISTS "dismissedNoticeLocalTables" (
+                  "itemID" TEXT PRIMARY KEY NOT NULL, "message" TEXT NOT NULL, "dismissedAt" TEXT NOT NULL,
+                  FOREIGN KEY("itemID") REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE
+                ) STRICT
+                """#)
+        }
         return migrator
     }
 

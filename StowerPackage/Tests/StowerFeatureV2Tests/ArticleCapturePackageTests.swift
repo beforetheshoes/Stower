@@ -42,7 +42,10 @@ struct ArticleCapturePackageTests {
     @Test
     func chunksAtTwentyMiBBoundaryAndReconstructsInSequence() throws {
         let size = ArticleCapturePackage.chunkByteLimit + 17
-        let data = Data((0..<size).map { UInt8(truncatingIfNeeded: $0) })
+        let run = Data(0...255)
+        var data = Data(capacity: size + run.count)
+        while data.count < size { data.append(run) }
+        data.removeLast(data.count - size)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-chunk-test-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -26,8 +26,8 @@ struct PageArchiverTests {
 
     @Test(.timeLimit(.minutes(2)))
     func largeAnimationsAreArchivedOneAtATime() async throws {
-        let clips = try (0..<3).map { _ in try GIFFixture.gif() }
-        let small = try GIFFixture.gif(width: 240, height: 200, frames: 2)
+        let clips = [try await GIFFixture.gif(), try await GIFFixture.gif(), try await GIFFixture.gif()]
+        let small = try await GIFFixture.gif(width: 240, height: 200, frames: 2)
         let webView = try await open(
             """
             <!doctype html><body><p>Text</p><img src="a.gif" class="wide"><img src="b.gif"><img src="c.gif">\
@@ -61,7 +61,7 @@ struct PageArchiverTests {
 
     @Test(.timeLimit(.minutes(2)))
     func aLargeAnimationThatCannotBeVideoIsKeptWhole() async throws {
-        let transparent = try GIFFixture.gif(isTransparent: true)
+        let transparent = try await GIFFixture.gif(isTransparent: true)
         let webView = try await open(
             #"<!doctype html><body><p>Text</p><img src="clear.gif"></body>"#,
             files: ["clear.gif": transparent]

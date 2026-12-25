@@ -43,6 +43,10 @@ struct StowerApp: App {
                     store.send(.fileOpened(incomingURL))
                     return
                 }
+                if let link = SharedSaveLink(incomingURL) {
+                    store.send(.sharedSaveOpened(link.jobID))
+                    return
+                }
                 guard case let .save(url) = BrowserExtensionLink(incomingURL) else { return }
                 store.send(.browserExtensionURLReceived(url))
             }

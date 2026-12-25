@@ -82,6 +82,13 @@ enum WebCaptureDOMProbe {
         })()
         """
 
+    /// The addresses of the images `pendingImageCountJavaScript` counts.
+    static let pendingImageSourcesJavaScript = """
+        JSON.stringify([...document.images]
+          .filter((image) => !image.complete)
+          .map((image) => image.getAttribute('src') || ''))
+        """
+
     static func containsUsableText(_ text: String?) -> Bool {
         guard let text else { return false }
         return text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40
@@ -110,6 +117,8 @@ final class WebArticleCaptureSession {
     /// largest variant of every image into the offline archive.
     private static let captureViewport = CGRect(x: 0, y: 0, width: 1024, height: 1366)
 
+    private static let missingImagesWarning = "Some images had not finished loading when the page was saved."
+
     private init(webView: WKWebView) {
         self.webView = webView
         webView.navigationDelegate = navigator
@@ -125,7 +134,7 @@ final class WebArticleCaptureSession {
         return configuration
     }
 
-    static func capture(_ url: URL) async throws -> CapturedWebArticle {
+    static func capture(_ url: URL, loadTimeout: Duration = .seconds(30)) async throws -> CapturedWebArticle {
         // A site the user has been checked by knows this device from the
         // cookies it set then, and from the browser it set them in.
         let isVerified = VerifiedSites.contains(url)
@@ -136,7 +145,7 @@ final class WebArticleCaptureSession {
         if !isVerified {
             webView.customUserAgent = "Mozilla/5.0 (Macintosh; Apple Silicon Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Stower/1"
         }
-        return try await WebArticleCaptureSession(webView: webView).run(url)
+        return try await WebArticleCaptureSession(webView: webView).run(url, loadTimeout: loadTimeout)
     }
 
     /// Captures a page that is already open in `webView`, as it stands.
@@ -145,11 +154,14 @@ final class WebArticleCaptureSession {
         let session = WebArticleCaptureSession(webView: webView)
         webView.frame = captureViewport
         // The page chose its images for the window it was shown in. Setting
-        // the candidates again makes it choose for this one.
+        // the candidates again makes it choose for this one. They have to be
+        // cleared first: WebKit does nothing for a value that is the same.
         try await session.javascriptVoid("""
             (() => {
               for (const element of document.querySelectorAll('picture source[srcset], img[srcset]')) {
-                element.srcset = element.srcset;
+                const candidates = element.srcset;
+                element.srcset = '';
+                element.srcset = candidates;
               }
               return true;
             })()
@@ -157,46 +169,55 @@ final class WebArticleCaptureSession {
         return try await session.archive(sourceURL: sourceURL)
     }
 
-    private func run(_ sourceURL: URL) async throws -> CapturedWebArticle {
-        var warnings = [String]()
+    private func run(_ sourceURL: URL, loadTimeout: Duration) async throws -> CapturedWebArticle {
+        var didLoad = true
         var request = URLRequest(url: sourceURL)
         request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
 
         do {
-            try await navigator.load(timeout: .seconds(30)) { self.webView.load(request) }
+            try await navigator.load(timeout: loadTimeout) { self.webView.load(request) }
         } catch CaptureNavigationError.timeout {
             let text = try? await javascriptString(WebCaptureDOMProbe.deliveredTextJavaScript)
             guard WebCaptureDOMProbe.containsUsableText(text) else { throw CaptureNavigationError.timeout }
-            warnings.append("The page did not finish loading within 30 seconds; content that had rendered was saved.")
+            didLoad = false
         }
-        return try await archive(sourceURL: sourceURL, loadWarnings: warnings)
+        return try await archive(sourceURL: sourceURL, didLoad: didLoad)
     }
 
-    /// Saves the page the web view has loaded.
-    private func archive(sourceURL: URL, loadWarnings: [String] = []) async throws -> CapturedWebArticle {
-        var warnings = loadWarnings
-        var completeness: WebCaptureCompleteness = loadWarnings.isEmpty ? .complete : .partial
+    /// Saves the page the web view has loaded, or is still loading when
+    /// `didLoad` is false.
+    private func archive(sourceURL: URL, didLoad: Bool = true) async throws -> CapturedWebArticle {
+        var warnings = [String]()
+        var completeness: WebCaptureCompleteness = .complete
 
         // Most pages have their text by now; one drawn by scripts has it
         // once the page stops changing.
         var reportedText = await reportText(sourceURL: sourceURL)
-        let settled = await waitForDOMQuiet()
+        var settled = await waitForDOMQuiet()
+        if !settled || !didLoad {
+            // Ad slots, video players and counters never stand still, and
+            // one ad that does not answer keeps a page loading for good.
+            // What matters is whether the article among them is there.
+            settled = await waitForArticleQuiet(sourceURL: sourceURL, didLoad: didLoad)
+        }
         if !reportedText {
             reportedText = await reportText(sourceURL: sourceURL)
         }
         if !settled {
             completeness = .partial
-            warnings.append("The page kept changing while it was saved; late-loading media may be missing.")
+            warnings.append(
+                didLoad
+                    ? "The page kept changing while it was saved; late-loading media may be missing."
+                    : "The page did not finish loading within 30 seconds; content that had rendered was saved."
+            )
         }
         try await normalizeRenderedResources()
         // Normalizing switches lazy images to eager, which is the first time
         // anything below the fold starts to load. The archive holds only
         // what has arrived, so give them a chance to.
-        if await waitForImages(maximum: .seconds(6)) == false {
-            completeness = .partial
-            warnings.append("Some images had not finished loading when the page was saved.")
-        }
+        let imagesArrived = await waitForImages(maximum: .seconds(6))
+        let missingImages = imagesArrived ? [] : await pendingImageSources()
         try await annotateRenderedSizes()
         // Before hidden text is looked for, which this block then counts as.
         let isMembersOnly = try await javascriptString(MembersOnlyWall.findJavaScript) == "1"
@@ -223,6 +244,12 @@ final class WebArticleCaptureSession {
         } catch URLIngestionError.noExtractableContent where isMembersOnly {
             throw URLIngestionError.membersOnly
         }
+        // Trackers and ads are images too. One that never answers is only
+        // missed if it is in the article.
+        if missingImages.contains(where: extraction.shows(image:)) {
+            completeness = .partial
+            warnings.append(Self.missingImagesWarning)
+        }
         extraction.warnings.append(contentsOf: warnings)
 
         // ReaderDocument remains a derived index for listening/search/AI. The
@@ -231,7 +258,10 @@ final class WebArticleCaptureSession {
         indexed.processingState = completeness == .complete ? .ready : .partial
         indexed.processingError = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         indexed.sourceHTML = renderedHTML
+        extraction.addLeadPhoto(above: indexed.document)
 
+        let readerHTML = extraction.readerHTML
+        async let posters: Void = ReaderVideoPoster.live.save(forVideosIn: readerHTML)
         do {
             try await navigator.load(timeout: .seconds(15)) {
                 self.webView.loadHTMLString(extraction.readerHTML, baseURL: finalURL)
@@ -240,16 +270,18 @@ final class WebArticleCaptureSession {
             // The text is already in hand; only slow images are outstanding.
             // Save what arrived instead of failing the whole article.
             completeness = .partial
-            warnings.append("Some images had not finished loading when the page was saved.")
+            if !warnings.contains(Self.missingImagesWarning) { warnings.append(Self.missingImagesWarning) }
         }
         // The reader page is what gets read offline. It has no scripts, so
         // nothing changes it after load; only its images can still be in
         // flight, and an archive made before they land has none of them.
         if await waitForImages(maximum: .seconds(8)) == false, completeness == .complete {
             completeness = .partial
-            warnings.append("Some images had not finished loading when the page was saved.")
+            warnings.append(Self.missingImagesWarning)
         }
+        try await javascriptVoid(RenderedArticleExtraction.dropUnusableLeadPhotoJavaScript)
         let readerArchive = try await archiver.archive()
+        await posters
         let captureID = UUID()
         let artifact = try await ArticleCapturePackage.stageFitting(
             captureID: captureID,
@@ -277,13 +309,7 @@ final class WebArticleCaptureSession {
     private func reportText(sourceURL: URL) async -> Bool {
         guard let onText = WebCaptureProgress.onText else { return true }
         let finalURL = webView.url ?? sourceURL
-        guard let readability = try? await runMozillaReadability(),
-              let renderedHTML = try? await javascriptString("document.documentElement.outerHTML"),
-              let extraction = try? RenderedArticleExtractor.extract(
-                  renderedHTML: renderedHTML,
-                  sourceURL: finalURL,
-                  readability: readability
-              ),
+        guard let extraction = await extractRenderedArticle(finalURL: finalURL),
               extraction.plainText.count >= ReadableTextClient.minimumTextLength,
               var result = try? await extraction.indexedResult(sourceURL: sourceURL, finalURL: finalURL),
               !result.document.blocks.isEmpty
@@ -293,6 +319,18 @@ final class WebArticleCaptureSession {
         result.processingError = nil
         await onText(result)
         return true
+    }
+
+    /// The article as the page shows it now, or nil when there is none yet.
+    private func extractRenderedArticle(finalURL: URL) async -> RenderedArticleExtraction? {
+        guard let readability = try? await runMozillaReadability(),
+              let renderedHTML = try? await javascriptString("document.documentElement.outerHTML")
+        else { return nil }
+        return try? RenderedArticleExtractor.extract(
+            renderedHTML: renderedHTML,
+            sourceURL: finalURL,
+            readability: readability
+        )
     }
 
     private func normalizeRenderedResources() async throws {
@@ -508,19 +546,60 @@ final class WebArticleCaptureSession {
         }
     }
 
+    private func pendingImageSources() async -> [String] {
+        guard let json = try? await javascriptString(WebCaptureDOMProbe.pendingImageSourcesJavaScript) else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+    }
+
     /// Waits until the page stops changing. Returns false if it was still
     /// changing when time ran out.
+    private func waitForDOMQuiet() async -> Bool {
+        await waitForQuiet {
+            (try? await self.javascriptString(WebCaptureDOMProbe.visibleContentJavaScript)) ?? ""
+        }
+    }
+
+    /// Waits until the article stops changing, whatever the page around it
+    /// does. Returns false if it was still changing when time ran out, or if
+    /// the page has no article.
+    ///
+    /// On a page that is still loading, the article may also stand still
+    /// because the rest of it is on its way. It counts as there once the
+    /// page's own HTML has arrived and it has an article's worth of text.
+    private func waitForArticleQuiet(sourceURL: URL, didLoad: Bool) async -> Bool {
+        let finalURL = webView.url ?? sourceURL
+        return await waitForQuiet {
+            if !didLoad {
+                let state = try? await self.javascriptString("document.readyState")
+                guard let state, state != "loading" else { return "" }
+            }
+            guard let article = await self.extractRenderedArticle(finalURL: finalURL),
+                  didLoad || article.plainText.count >= ReadableTextClient.minimumTextLength
+            else { return "" }
+            // Text and elements only: a site may give the same picture a new
+            // address or an element a new name at any moment.
+            let elements = article.readerHTML.count { $0 == "<" }
+            return "\(elements):\(article.plainText)"
+        }
+    }
+
+    /// Waits until `signature` stays the same for three samples in a row.
+    /// An empty one stands for content that is not there yet.
     ///
     /// A page that stands still but answers slowly, as every page does on a
     /// busy device, gets until `slowest` to show it.
-    private func waitForDOMQuiet(maximum: Duration = .seconds(4), slowest: Duration = .seconds(20)) async -> Bool {
+    private func waitForQuiet(
+        maximum: Duration = .seconds(4),
+        slowest: Duration = .seconds(20),
+        signature currentSignature: () async -> String
+    ) async -> Bool {
         let clock = ContinuousClock()
         let start = clock.now
         var previous = ""
         var stableSamples = 0
         var isChanging = false
         while clock.now < start.advanced(by: isChanging ? maximum : slowest) {
-            let signature = (try? await javascriptString(WebCaptureDOMProbe.visibleContentJavaScript)) ?? ""
+            let signature = await currentSignature()
             isChanging = signature.isEmpty || (!previous.isEmpty && signature != previous)
             if !isChanging, !previous.isEmpty {
                 stableSamples += 1

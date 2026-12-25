@@ -171,6 +171,7 @@ extension ReaderAppearanceSettings {
         let colorScheme = p.isDark ? "dark" : "light"
         let topInset = Int(max(0, insets.top.rounded()))
         let bottomInset = Int(max(0, insets.bottom.rounded()))
+        let noticeHeight = Int(max(0, insets.notice.rounded()))
         // Short lines set to both edges leave gaps as wide as words unless
         // long words can be divided.
         let hyphenation = justification == .justified
@@ -227,7 +228,7 @@ extension ReaderAppearanceSettings {
           scroll-padding-top: \(topInset + 8)px !important;
         }
         body {
-          padding: \(topInset + 20)px 20px \(bottomInset + 60)px 20px !important;
+          padding: \(topInset + noticeHeight + 20)px 20px \(bottomInset + 60)px 20px !important;
           box-sizing: border-box !important;
         }
         \(topFade)
@@ -290,6 +291,7 @@ extension ReaderAppearanceSettings {
         #stower-reader-document .stower-header .stower-site { font-size: 0.8em; font-weight: 600; color: var(--stower-primary); margin-bottom: 0.6em; }
         #stower-reader-document .stower-header .stower-deck { font-size: 1.1em; color: var(--stower-tx2); margin-bottom: 0.8em; }
         #stower-reader-document .stower-header .stower-meta { font-size: 0.8em; color: var(--stower-tx2); }
+        #stower-reader-document .stower-header .stower-hero { display: block; width: 100%; max-height: 400px; object-fit: cover; border-radius: 14px; margin: 1em 0 0; }
         .stower-caption { font-size: 0.85em; line-height: 1.45; opacity: 0.72; text-align: center; margin: 0.5em 0 1.6em; }
         .stower-caption + .stower-caption, :has(.stower-caption) + .stower-caption { margin-top: -1.2em; }
         .stower-credit { display: block; }
@@ -359,17 +361,15 @@ extension ReaderJustification {
 public struct ReaderInsets: Equatable, Sendable {
     public var top: CGFloat
     public var bottom: CGFloat
+    /// Space left free above the article for a notice. It is part of the
+    /// page and scrolls with it, where the insets stay in place.
+    public var notice: CGFloat
 
-    public init(top: CGFloat, bottom: CGFloat) {
+    public init(top: CGFloat, bottom: CGFloat, notice: CGFloat = 0) {
         self.top = top
         self.bottom = bottom
+        self.notice = notice
     }
 
     public static let zero = ReaderInsets(top: 0, bottom: 0)
-
-    /// What is left for the page to leave clear when a notice sits above it:
-    /// the notice is already below the bar.
-    func below(notice: Bool) -> ReaderInsets {
-        notice ? ReaderInsets(top: 0, bottom: bottom) : self
-    }
 }

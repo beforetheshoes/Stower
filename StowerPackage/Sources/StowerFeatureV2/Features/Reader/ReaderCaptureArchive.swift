@@ -60,7 +60,7 @@ struct ReaderCaptureArchive: Sendable {
         }
 
         var markup = ReaderCaptureMarkup(served: served)
-        let page = markup.rewrite(html, allowing: scheme)
+        let page = ReaderVideoCard.replacingLinks(in: markup.rewrite(html, allowing: scheme))
         // What nothing on the page refers to is not kept in memory.
         var referenced = [String: Resource]()
         for place in markup.used {
@@ -76,30 +76,53 @@ struct ReaderCaptureArchive: Sendable {
 /// `ReaderPagePool`), so the resources are supplied later, when it loads.
 final class ReaderCaptureSchemeHandler: URLSchemeHandler, Sendable {
     private let resources = Mutex<[String: ReaderCaptureArchive.Resource]>([:])
+    private let poster: @Sendable (String) async -> Data?
+
+    /// - Parameter poster: The picture for a video, which no capture holds.
+    init(poster: @escaping @Sendable (String) async -> Data? = { await ReaderVideoPoster.live.image(for: $0) }) {
+        self.poster = poster
+    }
 
     func serve(_ resources: [String: ReaderCaptureArchive.Resource]) {
         self.resources.withLock { $0 = resources }
     }
 
     func reply(for request: URLRequest) -> AsyncThrowingStream<URLSchemeTaskResult, any Error> {
+        if let url = request.url, let id = ReaderVideoPoster.videoID(from: url) {
+            return AsyncThrowingStream { continuation in
+                let loading = Task { [poster] in
+                    let image = await poster(id)
+                    Self.answer(continuation, url: url, with: image.map { .init(data: $0, mimeType: "image/jpeg") })
+                }
+                continuation.onTermination = { _ in loading.cancel() }
+            }
+        }
         let resource = request.url.flatMap { url in resources.withLock { $0[url.path] } }
         return AsyncThrowingStream { continuation in
-            guard let resource, let url = request.url else {
-                continuation.finish(throwing: URLError(.fileDoesNotExist))
-                return
-            }
-            continuation.yield(
-                .response(
-                    URLResponse(
-                        url: url,
-                        mimeType: resource.mimeType,
-                        expectedContentLength: resource.data.count,
-                        textEncodingName: nil
-                    )
+            Self.answer(continuation, url: request.url, with: resource)
+        }
+    }
+
+    private static func answer(
+        _ continuation: AsyncThrowingStream<URLSchemeTaskResult, any Error>.Continuation,
+        url: URL?,
+        with resource: ReaderCaptureArchive.Resource?
+    ) {
+        guard let resource, let url else {
+            continuation.finish(throwing: URLError(.fileDoesNotExist))
+            return
+        }
+        continuation.yield(
+            .response(
+                URLResponse(
+                    url: url,
+                    mimeType: resource.mimeType,
+                    expectedContentLength: resource.data.count,
+                    textEncodingName: nil
                 )
             )
-            continuation.yield(.data(resource.data))
-            continuation.finish()
-        }
+        )
+        continuation.yield(.data(resource.data))
+        continuation.finish()
     }
 }
