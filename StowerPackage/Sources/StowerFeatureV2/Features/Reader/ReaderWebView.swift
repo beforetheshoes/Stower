@@ -327,7 +327,9 @@ public struct ReaderWebView: View {
         guard session.loadKey == loadKey, session.page === page else { return }
 
         ReaderProgressCoordinator.shared.register(page)
-        withAnimation(.easeOut(duration: 0.18)) {
+        // Over an earlier page there is nothing to fade in from: the photo
+        // both of them show would dim and come back.
+        withAnimation(session.previousPage == nil ? .easeOut(duration: 0.18) : nil) {
             session.reveal()
         }
     }
