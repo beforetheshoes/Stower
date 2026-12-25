@@ -51,6 +51,18 @@ struct LeadPhotoTests {
     }
 
     /// Sites store a second copy for sharing, under a name of its own.
+    /// Every address of this service ends in the same few words.
+    @Test
+    func aPhotoResizedByBrightspotIsKnownByItsOriginal() {
+        func served(_ size: String, _ name: String) -> String {
+            "https://assets.example.com/dims4/default/5eef7cb/2147483647/resize/\(size)!/quality/85/"
+                + "?url=https%3A%2F%2Ffiles.example.net%2F2b%2F\(name).jpg"
+        }
+        let hero = served("1200x630", "lead")
+        #expect(LeadPhoto.address(hero, above: document([figure(served("420x280", "lead"))])) == nil)
+        #expect(LeadPhoto.address(hero, above: document([figure(served("420x280", "chart"))])) == hero)
+    }
+
     @Test
     func aLargePictureAtTheTopIsTheLeadPhoto() {
         let above = document([figure("https://www.example.com/uploads/opening.jpg", width: 1200), .paragraph([.text(Self.prose)])])

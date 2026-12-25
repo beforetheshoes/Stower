@@ -235,7 +235,11 @@ func dedupeMedia(_ input: [MediaDescriptor]) -> [MediaDescriptor] {
 /// WordPress puts the size in the file name instead: `photo-640x427.jpg` and
 /// `photo-1152x648-1797888418.jpg` are both `photo.jpg`. Its image service
 /// serves a site's own files, with the site's address first in the path.
+///
+/// Brightspot's gives every size a path of its own, so there only the
+/// address of the original will do.
 func mediaIdentity(_ sourceURL: String) -> String {
+    let sourceURL = originalImageAddress(sourceURL)
     guard let components = URLComponents(string: sourceURL) else { return sourceURL }
     guard let host = components.host, !components.path.isEmpty else { return sourceURL }
     // Some CDNs (Substack, Cloudinary) encode the original URL *inside* the
@@ -243,6 +247,18 @@ func mediaIdentity(_ sourceURL: String) -> String {
     let isWordPressImageService = ["i0.wp.com", "i1.wp.com", "i2.wp.com", "i3.wp.com"].contains(host.lowercased())
     let address = isWordPressImageService ? String(components.path.dropFirst()) : host.lowercased() + components.path
     return address.replacing(/-\d{2,5}x\d{2,5}(?:-\d+)?(?=\.[A-Za-z0-9]+$)/, with: "")
+}
+
+/// The address of the file that Brightspot's image service was asked to
+/// resize, which it keeps in the query: `/dims4/default/5eef7cb/…/quality/85/?url=…`.
+/// Any other address is returned as it is.
+func originalImageAddress(_ address: String) -> String {
+    guard let components = URLComponents(string: address),
+          components.path.contains(/^\/dims[34]\//),
+          let original = components.queryItems?.first(where: { $0.name == "url" })?.value,
+          let host = URLComponents(string: original)?.host, !host.isEmpty
+    else { return address }
+    return original
 }
 
 func dedupeEmbeds(_ input: [EmbedDescriptor]) -> [EmbedDescriptor] {
