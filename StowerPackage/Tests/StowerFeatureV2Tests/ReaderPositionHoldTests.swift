@@ -97,7 +97,10 @@ struct ReaderPositionHoldTests {
             <style>html,body{margin:0}</style></head>
             <body>\(blocks)\(ending)</body></html>
             """
-        let page = WebPage()
+        // The reader's own page, which takes the links its scripts report
+        // through. A plain page hands them to the Mac, and the Mac asks
+        // which app should open them.
+        let page = ReaderWebPageFactory.makePage { _ in }
         for try await event in page.load(
             Data(html.utf8),
             mimeType: "text/html",
