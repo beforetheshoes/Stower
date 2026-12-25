@@ -34,7 +34,7 @@ xcodebuild build -workspace Stower.xcworkspace -scheme Stower -destination 'gene
 xcodebuild build -workspace Stower.xcworkspace -scheme Stower -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 ```
 
-OS 27 simulator tests use `platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0`. CI (`.github/workflows/ci.yml`) runs SwiftLint on Linux, and the package tests and the macOS and iOS builds in one job on a GitHub `xcode-27` runner. UI tests are run locally before a PR. Merges to `main` ship to TestFlight.
+OS 27 simulator tests use `platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0`. For pull requests, GitHub (`.github/workflows/ci.yml`) runs SwiftLint on Linux. Xcode Cloud's "Pull request tests" workflow, which is set up in App Store Connect, runs the package tests through the `StowerFeature` scheme and the macOS and iOS builds. Its test machine has only the `ci_scripts` folder, so `ci_scripts/ci_pre_xcodebuild.sh` copies in any repository files that tests read. UI tests are run locally before a PR. Merges to `main` ship to TestFlight.
 
 ## Key paths
 

@@ -26,55 +26,8 @@ jobs:
       - name: Lint
         run: swiftlint lint --config .swiftlint.yml --strict --quiet --reporter github-actions-logging
 
-  # Stower needs the iOS 27 and macOS 27 SDKs, which only the xcode-27 image has.
-  # These machines are scarce, so the tests and both builds share one. The builds
-  # run even when an earlier step fails, so one run reports everything.
-  mac:
-    name: Tests and builds
-    runs-on: xcode-27
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-        id: checkout
-
-      - name: Show the toolchain
-        run: xcodebuild -version && swift --version
-
-      - name: Build the tests
-        working-directory: StowerPackage
-        run: swift build --build-tests --force-resolved-versions
-
-      - name: Run the tests
-        working-directory: StowerPackage
-        run: swift test --skip-build --force-resolved-versions
-
-      # -skipMacroValidation is for a machine that has never opened the project, where
-      # nobody can approve the packages' macros.
-      - name: Build for macOS
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace Stower.xcworkspace \
-            -scheme Stower \
-            -destination 'generic/platform=macOS' \
-            -onlyUsePackageVersionsFromResolvedFile \
-            -skipMacroValidation \
-            CODE_SIGNING_ALLOWED=NO \
-            | xcbeautify --renderer github-actions
-
-      - name: Build for iOS
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace Stower.xcworkspace \
-            -scheme Stower \
-            -destination 'generic/platform=iOS' \
-            -onlyUsePackageVersionsFromResolvedFile \
-            -skipMacroValidation \
-            CODE_SIGNING_ALLOWED=NO \
-            | xcbeautify --renderer github-actions
-
-  # UI tests stay on a developer's Mac: a booted simulator overloads the current
-  # xcode-27 image (https://github.com/actions/runner-images/issues/15553).
+  # The package tests and the macOS and iOS builds run on Xcode Cloud, in the
+  # "Pull request tests" workflow. GitHub's xcode-27 machines are too scarce: most
+  # runs were cancelled without getting one.
+  #
+  # UI tests stay on a developer's Mac.
