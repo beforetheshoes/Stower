@@ -110,6 +110,20 @@ nonisolated public struct ArticleSummaryLocalTable: Hashable, Identifiable, Send
     public let generatedAt: Date
 }
 
+/// The notice about an incomplete article that the reader has closed. Local
+/// only, as what a capture is missing is up to the device that made it. It
+/// keeps the words of the notice, so that a refresh that goes wrong in another
+/// way is still reported.
+@Table
+nonisolated public struct DismissedNoticeLocalTable: Hashable, Identifiable, Sendable {
+    @Column(primaryKey: true)
+    public let itemID: UUID
+    public var message: String
+    public var dismissedAt: Date
+
+    public var id: UUID { itemID }
+}
+
 /// CloudKit-synced extracted text for PDF items. Populated when a PDF is
 /// ingested on any device; the second device reads this row to hydrate the
 /// local content table without re-fetching the (unavailable) PDF bytes.

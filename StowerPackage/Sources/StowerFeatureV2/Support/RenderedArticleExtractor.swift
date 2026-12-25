@@ -13,6 +13,11 @@ struct RenderedArticleExtraction: Equatable, Sendable {
     var plainText: String
     var isInteractive: Bool
     var warnings: [String]
+
+    /// Whether the image at `source` is part of the article.
+    func shows(image source: String) -> Bool {
+        !source.isEmpty && readerHTML.contains(source.replacingOccurrences(of: "&", with: "&amp;"))
+    }
 }
 
 extension MozillaReadabilityResult {

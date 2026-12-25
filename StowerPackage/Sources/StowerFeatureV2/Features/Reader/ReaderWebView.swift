@@ -94,6 +94,8 @@ public struct ReaderWebView: View {
     let runsPageScripts: Bool
     let onOpenInlineEmbed: ((String) -> Void)?
     let onContentTap: (() -> Void)?
+    /// Told how far the page is scrolled, in points from its top.
+    let onScroll: ((CGFloat) -> Void)?
 
     @State private var session = ReaderWebViewSession()
     @Environment(\.openURL)
@@ -117,7 +119,8 @@ public struct ReaderWebView: View {
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
-        onContentTap: (() -> Void)? = nil
+        onContentTap: (() -> Void)? = nil,
+        onScroll: ((CGFloat) -> Void)? = nil
     ) {
         self.init(
             source: { .ready(html()) },
@@ -136,7 +139,8 @@ public struct ReaderWebView: View {
             contents: contents,
             runsPageScripts: runsPageScripts,
             onOpenInlineEmbed: onOpenInlineEmbed,
-            onContentTap: onContentTap
+            onContentTap: onContentTap,
+            onScroll: onScroll
         )
     }
 
@@ -160,7 +164,8 @@ public struct ReaderWebView: View {
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
-        onContentTap: (() -> Void)? = nil
+        onContentTap: (() -> Void)? = nil,
+        onScroll: ((CGFloat) -> Void)? = nil
     ) {
         self.htmlSourceProvider = source
         self.sourceURL = sourceURL
@@ -179,6 +184,7 @@ public struct ReaderWebView: View {
         self.runsPageScripts = runsPageScripts
         self.onOpenInlineEmbed = onOpenInlineEmbed
         self.onContentTap = onContentTap
+        self.onScroll = onScroll
     }
 
     public var body: some View {
@@ -198,6 +204,11 @@ public struct ReaderWebView: View {
                     // Blur text as it scrolls under the status bar and the
                     // Liquid Glass toolbar instead of drawing through them.
                     .scrollEdgeEffectStyle(.soft, for: .top)
+                    .webViewOnScrollGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.contentOffset.y + geometry.contentInsets.top
+                    } action: { _, newOffset in
+                        onScroll?(newOffset)
+                    }
                     .opacity(session.isRevealed ? 1 : 0)
             }
 
