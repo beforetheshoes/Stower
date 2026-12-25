@@ -20,12 +20,14 @@ enum LeadPhoto {
     /// large picture with no more than a line or two above it counts too.
     private static func opens(_ document: ReaderDocument, with hero: String) -> Bool {
         let identity = mediaIdentity(hero)
+        let name = fileName(hero)
         var paragraphs = 0
         var isAtTop = true
         for block in document.blocks.prefix(8) {
             switch block {
             case .figure(let media):
-                if mediaIdentity(media.sourceURL) == identity || (isAtTop && media.width ?? 0 >= 600) {
+                let isSamePhoto = mediaIdentity(media.sourceURL) == identity || fileName(media.sourceURL) == name
+                if isSamePhoto || (isAtTop && media.width ?? 0 >= 600) {
                     return true
                 }
             case .heading, .horizontalRule:
@@ -38,6 +40,19 @@ enum LeadPhoto {
             }
         }
         return false
+    }
+
+    /// The name of the original file, without the size it is served at. Image
+    /// services keep it at the end of an address that otherwise differs:
+    /// `Selvage.jpg` and `Selvage.jpg/500px-Selvage.jpg` are one photo. Only
+    /// for the few pictures at the top, as names repeat across a site.
+    private static func fileName(_ address: String) -> String {
+        let path = URLComponents(string: address)?.path ?? address
+        return (path.split(separator: "/").last.map(String.init) ?? address)
+            .replacing(/^\d+px-/, with: "")
+            .replacing(/\.[A-Za-z0-9]+$/, with: "")
+            .replacing(/-(?:scaled|\d{2,5}x\d{2,5}(?:-\d+)?)$/, with: "")
+            .lowercased()
     }
 
     /// A YouTube card shows the same thumbnail at full width.

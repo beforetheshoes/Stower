@@ -32,6 +32,24 @@ struct LeadPhotoTests {
         #expect(LeadPhoto.address(Self.hero, above: article) == nil)
     }
 
+    /// Image services put the size they serve in the address itself.
+    @Test(arguments: [
+        (
+            "https://upload.wikimedia.org/wikipedia/en/c/cd/Selvage.jpg?utm_content=original",
+            "https://thumb.wikimedia.org/wikipedia/en/thumb/c/cd/Selvage.jpg/500px-Selvage.jpg?utm_content=thumbnail"
+        ),
+        (
+            "https://substackcdn.com/image/fetch/w_1200,h_675,c_fill,f_jpg/https%3A%2F%2Fmedia.example.com%2Fimages%2F506086f0_1280x800.webp",
+            "https://substackcdn.com/image/fetch/w_1456,c_limit,f_webp/https%3A%2F%2Fmedia.example.com%2Fimages%2F506086f0_1280x800.webp"
+        ),
+        ("https://www.example.com/uploads/lead-1200x630.jpg", "https://cdn.example.net/uploads/lead-scaled.webp"),
+    ])
+    func aResizedCopyIsTheSamePhoto(hero: String, shown: String) {
+        #expect(LeadPhoto.address(hero, above: document([figure(shown), .paragraph([.text(Self.prose)])])) == nil)
+        let another = shown.replacing("Selvage", with: "Shawl").replacing("506086f0", with: "444a0f68").replacing("lead", with: "chart")
+        #expect(LeadPhoto.address(hero, above: document([figure(another), .paragraph([.text(Self.prose)])])) == hero)
+    }
+
     /// Sites store a second copy for sharing, under a name of its own.
     @Test
     func aLargePictureAtTheTopIsTheLeadPhoto() {
