@@ -51,6 +51,14 @@ struct ArticleAdTests {
         "<div id='div-gpt-ad-123-0'>\(banner)</div>",
         "<ins class='adsbygoogle'>\(banner)</ins>",
         "<div><iframe src='https://1a2b.safeframe.googlesyndication.com/safeframe/1-0-46/html/container.html'></iframe></div>",
+        // New Atlas: a video ad, and the frames it counts its viewers with.
+        """
+        <div id="player"><div style="position: relative;"><iframe src="https://imasdk.googleapis.com/js/core/bridge3.803.0_en.html"></iframe></div>\
+        <div style="width: 0px; height: 0px;"><iframe width="0" height="0" style="height:0px;width:0px;display:none;" \
+        src="https://sync.example.net/user_sync.html"></iframe></div>\
+        <iframe width="1" height="1" src="https://rtb.example.net/?usync=1"></iframe>\
+        <iframe style="width: 0; height: 0" src="https://cs.example.net/sync-iframe"></iframe></div>
+        """,
         "<p><a href='https://ad.adnetwork.com/click/1'><img src='https://cdn.example.com/banner.png'></a></p>",
         "<p><a href='https://sponsor.example.org' data-href='https://ad.adnetwork.com/click/1'><img src='https://cdn.example.com/b.png'></a></p>",
     ])
@@ -94,6 +102,16 @@ struct ArticleAdTests {
         let article = try article(insert)
         #expect(try article.select("img").count == 1)
         #expect(try !article.text().contains("Paid advertisement"))
+    }
+
+    @Test(arguments: [
+        "<iframe src='https://charts.example.net/1'></iframe>",
+        "<iframe width='100%' height='0' src='https://charts.example.net/1'></iframe>",
+        "<iframe width='1' height='1' style='width: 100%; height: 400px' src='https://charts.example.net/1'></iframe>",
+        "<iframe width='0' height='0' style='max-width: 1px; width: 100%; min-height: 1px; height: 100%' src='https://charts.example.net/1'></iframe>",
+    ])
+    func aFrameThatCanBeSeenStays(frame: String) throws {
+        #expect(try article(frame).select("a[href=https://charts.example.net/1]").count == 1)
     }
 
     @Test

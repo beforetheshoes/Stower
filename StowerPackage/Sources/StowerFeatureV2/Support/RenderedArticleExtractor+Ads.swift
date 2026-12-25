@@ -13,7 +13,8 @@ extension RenderedArticleExtractor {
     ]
     private static let wordsAfter: Set<Substring> = ["free", "block", "blocker", "blocking"]
     private static let adHost = """
-        ^(ads?|adclick|adserver)\\.[^.]+\\..+|(^|\\.)(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com)$
+        ^(ads?|adclick|adserver)\\.[^.]+\\..+|^imasdk\\.googleapis\\.com$\
+        |(^|\\.)(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|amazon-adsystem\\.com)$
         """
     /// Never the name of a section.
     private static let adLabel = """
@@ -37,7 +38,7 @@ extension RenderedArticleExtractor {
             guard try !link.select("img").isEmpty(), try leadsToAdServer(link) else { continue }
             try link.remove()
         }
-        for frame in try article.select("iframe[src]").array() where try leadsToAdServer(frame) {
+        for frame in try article.select("iframe[src]").array() where try leadsToAdServer(frame) || isTooSmallToSee(frame) {
             try frame.remove()
         }
     }
@@ -61,6 +62,18 @@ extension RenderedArticleExtractor {
         try ["href", "data-href", "src"].contains { attribute in
             guard let host = URL(string: try element.attr(attribute))?.host() else { return false }
             return matches(host, adHost)
+        }
+    }
+
+    /// A frame of no size has nothing to show. Ads count their viewers and
+    /// share what they know of them through such frames.
+    private static func isTooSmallToSee(_ frame: Element) throws -> Bool {
+        let style = try frame.attr("style")
+        return try ["width", "height"].allSatisfy { side in
+            // The style wins over the attribute, as it does on the page.
+            matches(style, "(^|[;\\s])\(side)\\s*:")
+                ? matches(style, "(^|[;\\s])\(side)\\s*:\\s*[01](px)?\\s*(;|$|!)")
+                : matches(try frame.attr(side).trimmingCharacters(in: .whitespaces), "^[01](px)?$")
         }
     }
 
