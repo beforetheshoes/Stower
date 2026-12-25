@@ -272,7 +272,11 @@ public struct ReaderWebView: View {
         }
         if isWebViewFormat {
             await ReaderWebPageFactory.installHorizontalScrollLock(on: page)
-            await ReaderOriginalPage.installRuntime(on: page, isCapture: usesNativeCapture)
+            await ReaderOriginalPage.installRuntime(
+                on: page,
+                isCapture: usesNativeCapture,
+                runsPageScripts: runsPageScripts
+            )
         }
         guard session.loadKey == loadKey, session.page === page else { return }
 

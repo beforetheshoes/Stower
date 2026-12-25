@@ -27,10 +27,12 @@ enum ReaderOriginalPage {
 
     /// Installs what the page needs for `jump`, and for the links to its own
     /// sections when it is a capture. An imported website serves its own.
-    static func installRuntime(on page: WebPage, isCapture: Bool = true) async {
+    /// Players on a capture have no video to play, and become links.
+    static func installRuntime(on page: WebPage, isCapture: Bool = true, runsPageScripts: Bool = false) async {
         _ = try? await page.callJavaScript(ReaderOriginalPageScript.runtime)
         if isCapture {
             _ = try? await page.callJavaScript(ReaderOriginalPageScript.placeLinks)
+            _ = try? await page.callJavaScript("\(ReaderOriginalVideoScript.runtime)(\(runsPageScripts));")
         }
     }
 
