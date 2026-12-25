@@ -448,6 +448,13 @@ struct ArticleFirstScreenTests {
         #expect(parseDate(raw) == Date(timeIntervalSince1970: 1_797_944_400))
     }
 
+    // New Atlas leaves out the time zone. The day is then the one it says.
+    @Test(arguments: ["2026-12-22T23:49:37.528", "2026-12-22T00:10:37", "2026-12-22T00:10", "2026-12-22 23:49:37"])
+    func aTimeWithoutAZoneKeepsItsDay(raw: String) throws {
+        let date = try #require(parseDate(raw))
+        #expect(Calendar.current.isDate(date, inSameDayAs: try #require(parseDate("2026-12-22"))))
+    }
+
     @Test(arguments: ["December 22, 2026", "Dec 22, 2026", "22 December 2026"])
     func daysAreReadHoweverTheyAreWritten(raw: String) {
         #expect(parseDate(raw) == parseDate("2026-12-22"))
