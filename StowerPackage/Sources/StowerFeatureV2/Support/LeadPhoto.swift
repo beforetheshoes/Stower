@@ -56,6 +56,7 @@ enum LeadPhoto {
     /// `Selvage.jpg` and `Selvage.jpg/500px-Selvage.jpg` are one photo. Only
     /// for the few pictures at the top, as names repeat across a site.
     private static func fileName(_ address: String) -> String {
+        let address = originalImageAddress(address)
         let path = URLComponents(string: address)?.path ?? address
         return (path.split(separator: "/").last.map(String.init) ?? address)
             .replacing(/^\d+px-/, with: "")
