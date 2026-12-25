@@ -443,7 +443,9 @@ enum RenderedArticleExtractor {
            let readabilityDocument = try? SwiftSoup.parseBodyFragment(content, sourceURL.absoluteString),
            let readabilityBody = readabilityDocument.body(),
            ((try? readabilityBody.text().count) ?? 0) >= 40 {
-            return try described(in: document, unlike: readabilityBody) ?? readabilityBody
+            return try whole(of: readabilityBody, in: document)
+                ?? described(in: document, unlike: readabilityBody)
+                ?? readabilityBody
         }
         let candidates = semantic.isEmpty ? fallback : semantic
         return candidates.max { ((try? score($0)) ?? -.infinity) < ((try? score($1)) ?? -.infinity) }
