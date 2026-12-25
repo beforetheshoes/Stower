@@ -8,14 +8,18 @@ import WebKit
 
 /// A synthetic animation. Noise compresses badly, so a few small frames are
 /// already as large as a real screen recording.
+///
+/// Drawing one takes a while, so it is done away from the main actor. Every
+/// test that shows a window or a web page would have to wait for it there.
 enum GIFFixture {
+    @concurrent
     static func gif(
         width: Int = 320,
         height: Int = 240,
         frames: Int = 16,
         loopCount: Int = 0,
         isTransparent: Bool = false
-    ) throws -> Data {
+    ) async throws -> Data {
         let data = NSMutableData()
         let destination = try #require(
             CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, frames, nil)
@@ -23,33 +27,60 @@ enum GIFFixture {
         var gif = [CFString: Any]()
         gif[kCGImagePropertyGIFLoopCount] = loopCount
         CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: gif] as CFDictionary)
-        var generator = SystemRandomNumberGenerator()
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        let context = try #require(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let bands = try #require(CGGradient(
+            colorSpace: CGColorSpaceCreateDeviceRGB(),
+            colorComponents: [0.15, 0.15, 0.15, 1, 0.85, 0.85, 0.85, 1, 0.15, 0.15, 0.15, 1],
+            locations: nil,
+            count: 3
+        ))
         for frame in 0..<frames {
-            var pixels = [UInt8](repeating: 255, count: width * height * 4)
-            for pixel in 0..<(width * height) {
-                let isClear = isTransparent && pixel < width * 10
-                let across = sin(Double(pixel % width + frame * 4) / 23)
-                let down = cos(Double(pixel / width + frame * 2) / 17)
-                for channel in 0..<3 {
-                    let grain = Double.random(in: -30...30, using: &generator)
-                    pixels[pixel * 4 + channel] = isClear ? 0 : UInt8(128 + 45 * across + 45 * down + grain)
-                }
-                pixels[pixel * 4 + 3] = isClear ? 0 : 255
+            // Light and dark bands that move, under a new grain every time.
+            context.setAlpha(1)
+            context.drawLinearGradient(
+                bands,
+                start: CGPoint(x: -frame * 4, y: 0),
+                end: CGPoint(x: width, y: height),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+            context.setAlpha(0.24)
+            context.draw(try grain(width: width, height: height), in: canvas)
+            if isTransparent {
+                context.clear(CGRect(x: 0, y: height - 10, width: width, height: 10))
             }
-            let context = try #require(CGContext(
-                data: &pixels,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
             let frame = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: 0.05]]
             CGImageDestinationAddImage(destination, try #require(context.makeImage()), frame as CFDictionary)
         }
         #expect(CGImageDestinationFinalize(destination))
         return data as Data
+    }
+
+    private static func grain(width: Int, height: Int) throws -> CGImage {
+        var pixels = Data(count: width * height * 4)
+        pixels.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, $0.count) }
+        let provider = try #require(CGDataProvider(data: pixels as CFData))
+        return try #require(CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
     }
 }
 
@@ -118,7 +149,7 @@ enum WebArchiveFixture {
 struct CaptureArchiveMediaTests {
     @Test
     func aLargeAnimationBecomesAVideoOfTheSameSizeAndLength() async throws {
-        let gif = try GIFFixture.gif()
+        let gif = try await GIFFixture.gif()
         #expect(gif.count > AnimatedImageTranscoder.minimumByteCount)
         let video = try #require(await AnimatedImageTranscoder.video(fromGIF: gif))
         #expect(video.count < gif.count / 4)
@@ -137,23 +168,23 @@ struct CaptureArchiveMediaTests {
 
     @Test
     func imagesAVideoCannotStandInForAreLeftAlone() async throws {
-        let small = try GIFFixture.gif(width: 20, height: 20, frames: 3)
+        let small = try await GIFFixture.gif(width: 20, height: 20, frames: 3)
         #expect(await AnimatedImageTranscoder.video(fromGIF: small) == nil)
-        let transparent = try GIFFixture.gif(isTransparent: true)
+        let transparent = try await GIFFixture.gif(isTransparent: true)
         #expect(transparent.count > AnimatedImageTranscoder.minimumByteCount)
         #expect(await AnimatedImageTranscoder.video(fromGIF: transparent) == nil)
         // It is meant to stop on its last frame.
-        let playsTwice = try GIFFixture.gif(loopCount: 2)
+        let playsTwice = try await GIFFixture.gif(loopCount: 2)
         #expect(await AnimatedImageTranscoder.video(fromGIF: playsTwice) == nil)
-        let still = try GIFFixture.gif(width: 1400, height: 1000, frames: 1)
+        let still = try await GIFFixture.gif(width: 1400, height: 1000, frames: 1)
         #expect(await AnimatedImageTranscoder.video(fromGIF: still) == nil)
         #expect(await AnimatedImageTranscoder.video(fromGIF: Data(repeating: 1, count: 2_000_000)) == nil)
     }
 
     @Test
     func onlyLargeAnimationsInAnArchiveAreReplaced() async throws {
-        let large = try GIFFixture.gif()
-        let small = try GIFFixture.gif(width: 20, height: 20, frames: 3)
+        let large = try await GIFFixture.gif()
+        let small = try await GIFFixture.gif(width: 20, height: 20, frames: 3)
         let archive = try WebArchiveFixture.archive(
             html: "<p>Text</p>",
             resources: [
@@ -191,7 +222,7 @@ struct CaptureArchiveMediaTests {
     func anImageElementShowsTheVideo(unpacked: Bool) async throws {
         let archive = try WebArchiveFixture.archive(
             html: #"<!doctype html><p>Text</p><img src="https://example.com/clip.gif">"#,
-            resources: [.init(url: "https://example.com/clip.gif", mimeType: "image/gif", data: try GIFFixture.gif())]
+            resources: [.init(url: "https://example.com/clip.gif", mimeType: "image/gif", data: try await GIFFixture.gif())]
         )
         let compacted = await CaptureArchiveMedia().compacted(archive)
         #expect(try WebArchiveFixture.resources(in: compacted).map(\.mimeType) == ["video/mp4"])

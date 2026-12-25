@@ -226,7 +226,7 @@ struct WebArticleCaptureIntegrationTests {
     @Test(.timeLimit(.minutes(2)))
     @MainActor
     func largeAnimationsAreSavedAsVideoInBothArchives() async throws {
-        let gif = try GIFFixture.gif()
+        let gif = try await GIFFixture.gif()
         let server = try SlowImageServer(imageDelay: .zero, animation: gif)
         let port = try await server.start()
         defer { server.stop() }
