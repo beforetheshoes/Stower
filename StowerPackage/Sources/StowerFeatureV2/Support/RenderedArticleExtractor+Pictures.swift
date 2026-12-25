@@ -99,6 +99,9 @@ extension RenderedArticleExtractor {
 
     static func isPhoto(_ image: Element) throws -> Bool {
         let source = try image.attr("abs:src").lowercased()
+        if DrawnFigures.isDrawn(source) {
+            return true
+        }
         guard source.hasPrefix("http"), URL(string: source)?.pathExtension != "svg" else { return false }
         let words = try [image.className(), image.parent()?.className() ?? "", image.attr("alt")].joined(separator: " ").lowercased()
         return !isLikelyAvatarImage(combined: words, width: Int(try image.attr("width")), height: Int(try image.attr("height")))

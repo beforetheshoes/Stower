@@ -119,6 +119,8 @@ final class WebArticleCaptureSession {
 
     private static let missingImagesWarning = "Some images had not finished loading when the page was saved."
 
+    private static let missingDrawingsWarning = "Some of the page's charts could not be saved as pictures."
+
     private init(webView: WKWebView) {
         self.webView = webView
         webView.navigationDelegate = navigator
@@ -138,10 +140,11 @@ final class WebArticleCaptureSession {
         // A site the user has been checked by knows this device from the
         // cookies it set then, and from the browser it set them in.
         let isVerified = VerifiedSites.contains(url)
-        let webView = WKWebView(
-            frame: captureViewport,
-            configuration: makeConfiguration(dataStore: isVerified ? VerifiedSites.dataStore : .nonPersistent())
-        )
+        let configuration = makeConfiguration(dataStore: isVerified ? VerifiedSites.dataStore : .nonPersistent())
+        if let frames = DrawnFigures.framesScript() {
+            configuration.userContentController.addUserScript(frames)
+        }
+        let webView = WKWebView(frame: captureViewport, configuration: configuration)
         if !isVerified {
             webView.customUserAgent = "Mozilla/5.0 (Macintosh; Apple Silicon Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Stower/1"
         }
@@ -212,6 +215,11 @@ final class WebArticleCaptureSession {
                     : "The page did not finish loading within 30 seconds; content that had rendered was saved."
             )
         }
+        let drawnFigures = DrawnFigures(webView: webView)
+        if await drawnFigures.revealStory() {
+            // Its charts are drawn only now that there is room for them.
+            _ = await waitForDOMQuiet()
+        }
         try await normalizeRenderedResources()
         // Normalizing switches lazy images to eager, which is the first time
         // anything below the fold starts to load. The archive holds only
@@ -244,6 +252,23 @@ final class WebArticleCaptureSession {
         } catch URLIngestionError.noExtractableContent where isMembersOnly {
             throw URLIngestionError.membersOnly
         }
+        var pictures = [DrawnFigures.Picture]()
+        if let drawn = await drawnFigures.photograph(),
+           let illustrated = try? RenderedArticleExtractor.extract(
+               renderedHTML: drawn.html,
+               sourceURL: finalURL,
+               readability: try await runMozillaReadability(on: .drawnFigures),
+               pageHTML: renderedHTML
+           ),
+           // The words come first, should the pictures cost any.
+           illustrated.plainText.count * 2 > extraction.plainText.count {
+            extraction = illustrated
+            pictures = drawn.pictures.filter { illustrated.readerHTML.contains($0.address) }
+            if drawn.isPartial {
+                completeness = .partial
+                warnings.append(Self.missingDrawingsWarning)
+            }
+        }
         // Trackers and ads are images too. One that never answers is only
         // missed if it is in the article.
         if missingImages.contains(where: extraction.shows(image:)) {
@@ -260,11 +285,11 @@ final class WebArticleCaptureSession {
         indexed.sourceHTML = renderedHTML
         extraction.addLeadPhoto(above: indexed.document)
 
-        let readerHTML = extraction.readerHTML
+        let readerHTML = PageArchiver.holding(pictures, in: extraction.readerHTML)
         async let posters: Void = ReaderVideoPoster.live.save(forVideosIn: readerHTML)
         do {
             try await navigator.load(timeout: .seconds(15)) {
-                self.webView.loadHTMLString(extraction.readerHTML, baseURL: finalURL)
+                self.webView.loadHTMLString(readerHTML, baseURL: finalURL)
             }
         } catch CaptureNavigationError.timeout {
             // The text is already in hand; only slow images are outstanding.
@@ -280,7 +305,7 @@ final class WebArticleCaptureSession {
             warnings.append(Self.missingImagesWarning)
         }
         try await javascriptVoid(RenderedArticleExtraction.dropUnusableLeadPhotoJavaScript)
-        let readerArchive = try await archiver.archive()
+        let readerArchive = try await archiver.archive(with: pictures)
         await posters
         let captureID = UUID()
         let artifact = try await ArticleCapturePackage.stageFitting(
@@ -489,10 +514,19 @@ final class WebArticleCaptureSession {
             """)
     }
 
-    private func runMozillaReadability() async throws -> MozillaReadabilityResult? {
+    /// What Readability is run on.
+    private enum ReadabilitySource {
+        case page
+        /// The copy of the page with pictures in the place of its drawings.
+        case drawnFigures
+    }
+
+    private func runMozillaReadability(on page: ReadabilitySource = .page) async throws -> MozillaReadabilityResult? {
         guard let source = MozillaReadabilityResult.scriptSource() else { return nil }
-        try await javascriptVoid(source)
-        let json = try await javascriptString("""
+        // The copy is out of reach of the page's own scripts.
+        let world: WKContentWorld = page == .page ? .page : .defaultClient
+        try await webView.evaluateJavaScript(source + ";null", in: nil, contentWorld: world)
+        let script = """
             (() => {
               try {
                 // Readability scores elements by class and id, and counts
@@ -502,7 +536,7 @@ final class WebArticleCaptureSession {
                 // and its caption stayed. A figure is content by definition:
                 // hide the names inside one while Readability runs, then
                 // put them back for the class-based rules downstream.
-                const clone = document.cloneNode(true);
+                const clone = (globalThis.stowerFigures?.page ?? document).cloneNode(true);
                 for (const element of clone.querySelectorAll('figure, figure *')) {
                   for (const name of ['class', 'id']) {
                     if (!element.hasAttribute(name)) continue;
@@ -526,7 +560,8 @@ final class WebArticleCaptureSession {
                 return JSON.stringify(result);
               } catch (_) { return null; }
             })()
-            """)
+            """
+        let json = try await webView.evaluateJavaScript(script, in: nil, contentWorld: world) as? String
         guard let json, let data = json.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(MozillaReadabilityResult.self, from: data)
     }

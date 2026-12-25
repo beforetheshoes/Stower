@@ -29,6 +29,33 @@ extension RenderedArticleExtractor {
         return try whole.select("h1").count <= 1 ? whole : nil
     }
 
+    /// `readable` with the sections above it on the page.
+    ///
+    /// A long story is often a row of sections of very different lengths.
+    /// Readability returned the longest, and the article was saved without
+    /// the paragraph that opens it.
+    static func opened(_ readable: Element, in document: Document) throws -> Element? {
+        guard let box = try originalBox(of: readable, in: document) else { return nil }
+        var section: Element? = box
+        while let current = section, current.tagName() != "section" {
+            section = current.parent()
+        }
+        guard let section, let parent = section.parent(), try !document.select("h1").isEmpty(),
+              try section.select("h1").isEmpty(), try parent.select("h1").count <= 1 else { return nil }
+        let readableText = normalizedText(try readable.text())
+        let above = try parent.children().array().prefix { $0 !== section }.filter { other in
+            guard other.tagName() == "section", try !isBesideArticle(other) else { return false }
+            let paragraphs = try other.select("p").array().map { normalizedText(try $0.text()) }.filter { $0.count >= 80 }
+            // Readability may have kept it.
+            return !paragraphs.isEmpty && !paragraphs.contains(where: readableText.contains)
+        }
+        guard !above.isEmpty else { return nil }
+        for other in above.reversed() {
+            if let copy = other.copy() as? Element { try readable.prependChild(copy) }
+        }
+        return readable
+    }
+
     /// The smallest part of the page with every long paragraph of `readable`.
     private static func originalBox(of readable: Element, in document: Document) throws -> Element? {
         let texts = Set(try readable.select("p").array().map { normalizedText(try $0.text()) }.filter { $0.count >= 80 })

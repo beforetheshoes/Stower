@@ -14,7 +14,8 @@ func imageDescriptor(_ element: Element, captionHint: String?) throws -> MediaDe
     let classAndID = (((try? element.className()) ?? "") + " " + element.id()).lowercased()
     let combined = (source + " " + classAndID + " " + (alt ?? "")).lowercased()
 
-    if isLikelyAvatarImage(combined: combined, width: width, height: height) {
+    let isDrawn = DrawnFigures.isDrawn(source)
+    if !isDrawn, isLikelyAvatarImage(combined: combined, width: width, height: height) {
         return nil
     }
 
@@ -24,7 +25,8 @@ func imageDescriptor(_ element: Element, captionHint: String?) throws -> MediaDe
         mimeType: guessMimeType(source),
         width: width,
         height: height,
-        caption: captionHint ?? alt,
+        // What a chart is labelled for a screen reader is no caption.
+        caption: captionHint ?? (isDrawn ? nil : alt),
         altText: alt
     )
 }
