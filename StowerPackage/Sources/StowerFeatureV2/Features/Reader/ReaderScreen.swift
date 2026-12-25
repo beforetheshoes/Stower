@@ -509,6 +509,9 @@ public struct ReaderScreen: View {
             }
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.isChoosingFormat {
+            DelayedProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let item = store.item, hasRenderableContent(for: item) {
             VStack(spacing: 0) {
                 if item.processingState == .partial {
@@ -535,7 +538,10 @@ public struct ReaderScreen: View {
                     },
                     onContentTap: {
                         handleContentTap()
-                    }
+                    },
+                    onUnreadable: store.renderModeOverride == nil
+                        ? { store.send(.originalPageUnreadable) }
+                        : nil
                 )
             }
         } else if store.isLoading {
