@@ -3,13 +3,15 @@ import Foundation
 import SQLiteData
 
 extension StowerRepository {
-    static func _enqueueIngestionJob(database: any DatabaseWriter) -> @Sendable (IngestionJob.Kind, String) async throws -> Void {
+    /// Queues a job and returns its ID, or the ID of the same work already
+    /// waiting in the queue.
+    static func _enqueueSave(database: any DatabaseWriter) -> @Sendable (IngestionJob.Kind, String) async throws -> UUID {
         { (kind: IngestionJob.Kind, payload: String) async throws in
             @Dependency(\.date.now)
             var now
             @Dependency(\.uuid)
             var uuid
-            try await database.write { db in
+            return try await database.write { db in
                 if kind.isDeduplicated {
                     // Only jobs that are still going to run count as
                     // duplicates. A job that already gave up (`failed`) must
@@ -24,17 +26,21 @@ extension StowerRepository {
                             $0.status.eq(IngestionJob.Status.queued.rawValue)
                                 || $0.status.eq(IngestionJob.Status.processing.rawValue)
                         }
-                        .fetchCount(db)
-                    guard existing == 0 else { return }
+                        .select(\.id)
+                        .fetchOne(db)
+                    if let existing {
+                        return existing
+                    }
                 }
                 if kind == .url {
                     // Saving a link again tries it again.
                     try closeHeldSaves(db, matching: [normalizedURLKey(savedURL(fromPayload: payload))], now: now)
                 }
+                let id = uuid()
                 try IngestionJobLocalTable
                     .insert {
                         IngestionJobLocalTable.Draft(
-                            id: uuid(),
+                            id: id,
                             kind: kind.rawValue,
                             payload: payload,
                             createdAt: now,
@@ -42,6 +48,7 @@ extension StowerRepository {
                         )
                     }
                     .execute(db)
+                return id
             }
         }
     }

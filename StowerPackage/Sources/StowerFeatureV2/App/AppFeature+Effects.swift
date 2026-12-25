@@ -117,18 +117,38 @@ extension AppFeature {
         state: inout State
     ) -> EffectOf<Self> {
         guard let targetID = state.readerNavigationTarget(offset: offset) else { return .none }
-        state.library.openItemID = targetID
+        return openReader(targetID, state: &state)
+    }
+
+    /// Shows an article that may not be in the list on screen.
+    func openReader(_ itemID: UUID, state: inout State) -> EffectOf<Self> {
+        state.library.openItemID = itemID
 
         // Prefer the observed row so the header renders instantly; fall
         // back to a database load when the target has left the current list.
-        if let item = state.library.items.first(where: { $0.id == targetID }) {
+        if let item = state.library.items.first(where: { $0.id == itemID }) {
             state.reader = ReaderFeature.State(item: item, appearance: state.cachedAppearance)
         } else {
-            state.reader = ReaderFeature.State(itemID: targetID, appearance: state.cachedAppearance)
+            state.reader = ReaderFeature.State(itemID: itemID, appearance: state.cachedAppearance)
         }
         let itemStorageClient = self.itemStorageClient
         return .run { _ in
-            try? await itemStorageClient.touchOpened(targetID)
+            try? await itemStorageClient.touchOpened(itemID)
         }
+    }
+
+    /// Reports how a shared save is going until there is something to open.
+    /// Its queries run on the shared database, so it is cancelled when the
+    /// scene enters the background.
+    func followSharedSave(_ jobID: UUID) -> EffectOf<Self> {
+        let repository = self.repository
+        return .run { send in
+            await reportingErrors {
+                for try await progress in repository.queuedSaveUpdates(jobID) {
+                    await send(.sharedSaveProgressed(progress))
+                }
+            }
+        }
+        .cancellable(id: CancelID.sharedSave, cancelInFlight: true)
     }
 }

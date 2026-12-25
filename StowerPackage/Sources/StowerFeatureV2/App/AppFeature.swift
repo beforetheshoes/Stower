@@ -31,6 +31,9 @@ public struct AppFeature {
         var launchedAt: Date?
         public var ingestion = IngestionFeature.State()
         public var recentlyCompletedItem: SavedItem?
+        /// The save the user asked the share extension to open, until there is
+        /// an article to show for it.
+        var sharedSaveToOpen: UUID?
         public var sync = SyncFeature.State()
         /// The ordered item IDs the reader was opened from. Next/previous
         /// walk this snapshot, so marking the open article read (which
@@ -148,6 +151,10 @@ public struct AppFeature {
         case browserExtensionURLReceived(URL)
         /// Another app handed Stower a file ("Open in Stower").
         case fileOpened(URL)
+        /// "Open in Stower" was tapped in the share extension. Carries the job
+        /// the share was queued as.
+        case sharedSaveOpened(UUID)
+        case sharedSaveProgressed(QueuedSaveProgress)
         /// The article that was open last time still exists; open it again.
         case lastArticleRestored(UUID)
         /// The article that was open last time is gone; stop remembering it.
@@ -240,6 +247,7 @@ public struct AppFeature {
                  .reader(.presented(.delegate(.done))),
                  .nextArticleButtonTapped,
                  .previousArticleButtonTapped,
+                 .sharedSaveOpened,
                  .library(.openItem):
                 guard let reader = state.reader,
                       let blockIndex = reader.pendingProgressBlockIndex
@@ -300,7 +308,7 @@ public struct AppFeature {
                 // none of the article's content. The reader loads that
                 // itself once it is open.
                 let restoreReader: EffectOf<Self> =
-                    state.reader == nil && lastOpenItemID != nil
+                    state.reader == nil && state.sharedSaveToOpen == nil && lastOpenItemID != nil
                     ? .run { send in
                         guard let lastOpenItemID else { return }
                         let isLive = await reportingErrors { try await repository.isLiveItem(lastOpenItemID) }
@@ -401,11 +409,14 @@ public struct AppFeature {
                 if !state.startupFinished {
                     state.startupMaintenancePending = true
                 }
+                // Coming back later is not asking to see it any more.
+                state.sharedSaveToOpen = nil
                 // The children are run here, in this same pass, rather than
                 // sent an action: the cancellation must not wait a turn.
                 return .merge(
                     .cancel(id: CancelID.startupMaintenance),
                     .cancel(id: CancelID.restoreReader),
+                    .cancel(id: CancelID.sharedSave),
                     syncFeature
                         .reduce(into: &state.sync, action: .sceneDidEnterBackground)
                         .map(Action.sync),
@@ -416,7 +427,7 @@ public struct AppFeature {
 
             case .lastArticleRestored(let itemID):
                 // The user may have opened something in the meantime.
-                guard state.reader == nil else { return .none }
+                guard state.reader == nil, state.sharedSaveToOpen == nil else { return .none }
                 state.library.openItemID = itemID
                 if let item = state.library.items.first(where: { $0.id == itemID }) {
                     state.reader = ReaderFeature.State(item: item, appearance: state.cachedAppearance)
@@ -483,6 +494,11 @@ public struct AppFeature {
                     state.startupMaintenancePending = false
                     effects.append(startupMaintenance(state: state))
                 }
+                // The link can arrive just before the activation, while the
+                // database is still suspended.
+                if let jobID = state.sharedSaveToOpen {
+                    effects.append(followSharedSave(jobID))
+                }
                 effects.append(
                     syncFeature
                         .reduce(into: &state.sync, action: .sceneDidBecomeActive)
@@ -492,6 +508,43 @@ public struct AppFeature {
 
             case .browserExtensionURLReceived(let url):
                 return .send(.library(.saveExternalURL(url)))
+
+            case .sharedSaveOpened(let jobID):
+                // Whatever was on screen makes way: the library lists the save
+                // until there is an article to show.
+                state.sharedSaveToOpen = jobID
+                state.reader = nil
+                state.isReaderFocused = false
+                state.library.openItemID = nil
+                state.isSettingsPresented = false
+                state.isFilterSheetPresented = false
+                state.siteVerification = nil
+                state.library.isAddURLPresented = false
+                state.library.isTextImportPresented = false
+                guard !state.isSceneInBackground else { return .none }
+                return .merge(
+                    .cancel(id: CancelID.restoreReader),
+                    followSharedSave(jobID),
+                    // Beside another app on iPad, Stower is active already and
+                    // no activation follows to start the save.
+                    .send(.ingestion(.drainRequested))
+                )
+
+            case .sharedSaveProgressed(let progress):
+                guard state.sharedSaveToOpen != nil else { return .none }
+                switch progress {
+                case .saving:
+                    return .none
+                case .saved(let itemID):
+                    state.sharedSaveToOpen = nil
+                    let openReader = openReader(itemID, state: &state)
+                    state.readerQueue = readerQueue(around: itemID, in: state)
+                    return .merge(.cancel(id: CancelID.sharedSave), openReader)
+                case .stopped:
+                    // The library says why, and offers what can be done.
+                    state.sharedSaveToOpen = nil
+                    return .cancel(id: CancelID.sharedSave)
+                }
 
             case .fileOpened(let url):
                 return .run { send in
@@ -630,6 +683,8 @@ public struct AppFeature {
                 // else-if chain to "Item not found". Leaving the existing
                 // state in place keeps the already-loaded document visible.
                 state.library.openItemID = item.id
+                // Opening something else is a change of mind about the share.
+                state.sharedSaveToOpen = nil
                 if state.reader?.itemID == item.id {
                     return .none
                 }
@@ -760,5 +815,6 @@ public struct AppFeature {
         case startupMaintenance
         case restoreReader
         case completedItemNotice
+        case sharedSave
     }
 }
