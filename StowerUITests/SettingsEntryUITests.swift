@@ -32,6 +32,15 @@ final class SettingsEntryUITests: XCTestCase {
         settingsBar.buttons["Done"].tap()
         XCTAssertTrue(settingsBar.waitForNonExistence(timeout: 5), "Settings stayed open after Done")
 
+        // Command-N goes first because iPadOS keeps Command-comma for its own
+        // Settings app until the app has been sent a key: pressed before any
+        // other, the shortcut leaves the app, and nothing in the app is asked.
+        app.typeKey("n", modifierFlags: .command)
+        let addSheet = app.navigationBars["Add URL"]
+        XCTAssertTrue(addSheet.waitForExistence(timeout: 5), "Add URL did not open from Command-N")
+        addSheet.buttons["Cancel"].tap()
+        XCTAssertTrue(addSheet.waitForNonExistence(timeout: 5), "Add URL stayed open after Cancel")
+
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(settingsBar.waitForExistence(timeout: 5), "Settings did not open from Command-comma")
     }

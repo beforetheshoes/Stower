@@ -171,6 +171,14 @@ extension ReaderAppearanceSettings {
         let colorScheme = p.isDark ? "dark" : "light"
         let topInset = Int(max(0, insets.top.rounded()))
         let bottomInset = Int(max(0, insets.bottom.rounded()))
+        // Short lines set to both edges leave gaps as wide as words unless
+        // long words can be divided.
+        let hyphenation = justification == .justified
+            ? """
+            p, li, blockquote, dd { -webkit-hyphens: auto; hyphens: auto; }
+            h1, h2, h3, h4, h5, h6, figcaption, .stower-header p, .stower-caption, td, th, pre, code { text-align: left; -webkit-hyphens: manual; hyphens: manual; }
+            """
+            : ""
         let topFade = topInset > 0
             ? """
             body::before {
@@ -223,6 +231,7 @@ extension ReaderAppearanceSettings {
           box-sizing: border-box !important;
         }
         \(topFade)
+        \(hyphenation)
         /* Two container shapes reach this stylesheet: `.stower-article` from
            ReaderDocumentHTMLBuilder, and `#stower-reader-document` from a
            native web capture. This CSS replaces whatever the page shipped

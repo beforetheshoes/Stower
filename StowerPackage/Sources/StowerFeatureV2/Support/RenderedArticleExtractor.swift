@@ -159,6 +159,12 @@ enum RenderedArticleExtractor {
         }
         try markCaptions(in: article, from: document)
         try removeScreenReaderText(article)
+        try removeSiteParts(article)
+        let isTextFirst = readability?.content == nil
+        if isTextFirst {
+            try removeWhatPrecedesTitle(article, title: metadata.title)
+        }
+        try removePageControls(article, sourceURL: sourceURL)
         try removeMarkedFurniture(article)
         try sanitize(article, sourceURL: sourceURL)
         try settleVideos(article)
@@ -170,7 +176,9 @@ enum RenderedArticleExtractor {
                 title: metadata.title,
                 author: metadata.author,
                 siteName: metadata.siteName,
-                hasDate: metadata.publishedRaw != nil
+                hasDate: metadata.publishedRaw != nil,
+                deck: metadata.deck,
+                isTextFirst: isTextFirst
             ),
             sourceURL: sourceURL
         )
@@ -290,8 +298,11 @@ enum RenderedArticleExtractor {
             host: sourceURL.host,
             headings: try document.select("h1").array().map { try $0.text() }
         )
+        // The page's own spelling has the curly quotes its data leaves out.
+        let pageHeadings = try document.select("h1, h2").array().map { cleanText(try $0.text()) }
+        let printed = pageHeadings.first { $0.filter(\.isLetter) == title.filter(\.isLetter) && $0.count == title.count }
         return Metadata(
-            title: title,
+            title: try printed ?? headline(of: document, title: title, siteName: siteName) ?? title,
             deck: ArticleMetadataCleanup.deck(readability?.excerpt)
                 ?? ArticleMetadataCleanup.deck(jsonLD.deck)
                 ?? ArticleMetadataCleanup.deck(
@@ -300,19 +311,21 @@ enum RenderedArticleExtractor {
                 ?? ArticleMetadataCleanup.deck(meta(document, "meta[property=og:description]")),
             canonicalURL: nonEmpty(try? document.select("link[rel=canonical]").first()?.attr("abs:href"))
                 ?? meta(document, "meta[property=og:url]"),
-            author: ArticleMetadataCleanup.byline(readability?.byline)
+            author: try ArticleMetadataCleanup.byline(readability?.byline)
                 ?? ArticleMetadataCleanup.byline(jsonLD.author)
                 ?? ArticleMetadataCleanup.byline(meta(document, "meta[name=author]"))
                 ?? ArticleMetadataCleanup.byline(meta(document, "meta[property=article:author]"))
                 ?? ArticleMetadataCleanup.byline(
                     try? document.select("[rel=author],[itemprop=author],[class*=byline]").first()?.text()
-                ),
-            publishedRaw: (isWiki(document) ? jsonLD.modified : nil)
+                )
+                ?? ArticleMetadataCleanup.byline(firstOutsideComments(".author", in: document)?.text()),
+            publishedRaw: try (isWiki(document) ? jsonLD.modified : nil)
                 ?? nonEmpty(readability?.publishedTime)
                 ?? jsonLD.published
                 ?? meta(document, "meta[property=article:published_time]")
                 ?? meta(document, "meta[name=date]")
-                ?? nonEmpty(try? document.select("time[datetime]").first()?.attr("datetime")),
+                ?? nonEmpty(try? document.select("time[datetime]").first()?.attr("datetime"))
+                ?? visibleDate(document),
             siteName: siteName,
             heroImageURL: jsonLD.image
                 ?? metaAbsolute(document, "meta[property=og:image]", sourceURL: sourceURL)
@@ -320,6 +333,26 @@ enum RenderedArticleExtractor {
             language: nonEmpty(readability?.language)
                 ?? nonEmpty(try? document.select("html[lang]").first()?.attr("lang"))
         )
+    }
+
+    private static func firstOutsideComments(_ selector: String, in document: Document) throws -> Element? {
+        try document.select(selector).array().first { element in
+            var current: Element? = element
+            while let node = current {
+                if "\(try node.className()) \(node.id())".lowercased().contains("comment") {
+                    return false
+                }
+                current = node.parent()
+            }
+            return true
+        }
+    }
+
+    /// The date printed on the page, when its data has none.
+    private static func visibleDate(_ document: Document) throws -> String? {
+        guard let element = try firstOutsideComments(".published, .entry-date, .post-date, .posted-on, .date", in: document)
+        else { return nil }
+        return try [element.attr("title"), element.attr("content"), element.text()].first { parseDate($0) != nil }
     }
 
     private struct JSONLDMetadata {
@@ -459,7 +492,7 @@ enum RenderedArticleExtractor {
               articleText.distance(from: articleText.startIndex, to: range.lowerBound) <= (isTitle && paragraphs <= 1 ? 600 : 120)
         else { return title }
         try heading.remove()
-        return isTitle ? title : text
+        return isTitle || comparableHeadingText(title).hasPrefix(comparableHeadingText(text)) ? title : text
     }
 
     /// Keeps the lead image and standfirst of the article's own `<header>`
@@ -541,7 +574,14 @@ enum RenderedArticleExtractor {
         where try block.parent() != nil && !(block.select("h1").isEmpty()) {
             try keepLeadPhoto(of: block)
         }
-        try root.select(removalSelector).remove()
+        try keepLargeThumbnails(root, sourceURL: sourceURL)
+        for element in try root.select(removalSelector).array() {
+            if try holdsArticle(element, in: root) {
+                try element.tagName("div")
+            } else {
+                try element.remove()
+            }
+        }
         try settleGraphicSizes(root)
         try root.select("script,style,link,meta,base,object,embed,canvas,noscript,template").remove()
         try root.select("svg script,svg foreignObject,svg animate,svg set").remove()

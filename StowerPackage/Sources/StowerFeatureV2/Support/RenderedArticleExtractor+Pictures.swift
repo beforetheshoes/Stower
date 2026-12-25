@@ -82,7 +82,22 @@ extension RenderedArticleExtractor {
         }
     }
 
-    private static func isPhoto(_ image: Element) throws -> Bool {
+    /// WordPress calls the lead photo a thumbnail, whatever its size, and a
+    /// thumbnail is about to be removed.
+    static func keepLargeThumbnails(_ article: Element, sourceURL: URL) throws {
+        for element in try article.select("[class*=thumbnail]").array() {
+            let images = element.tagName() == "img" ? [element] : try element.select("img").array()
+            guard images.count == 1, let image = images.first, Int(try image.attr("width")) ?? 0 >= 600 else { continue }
+            var link: Element? = image
+            while let node = link, node.tagName() != "a" {
+                link = node.parent()
+            }
+            if let link, try leadsToStory(link, on: sourceURL) { continue }
+            try element.removeAttr("class")
+        }
+    }
+
+    static func isPhoto(_ image: Element) throws -> Bool {
         let source = try image.attr("abs:src").lowercased()
         guard source.hasPrefix("http"), URL(string: source)?.pathExtension != "svg" else { return false }
         let words = try [image.className(), image.parent()?.className() ?? "", image.attr("alt")].joined(separator: " ").lowercased()
@@ -110,11 +125,15 @@ extension RenderedArticleExtractor {
         // The picture of another story leads to it. One that opens larger
         // leads to an image.
         guard let address = URL(string: page) else { return true }
-        return try !figure.select("a[href]").array().contains { link in
-            let isImage = ["jpg", "jpeg", "png", "webp", "gif", "avif"]
-                .contains(URL(string: try link.attr("abs:href"))?.pathExtension.lowercased() ?? "")
-            return try !isImage && !link.select("img").isEmpty() && leadsElsewhere(link, on: address)
-        }
+        return try !figure.select("a[href]").array().contains { try !$0.select("img").isEmpty() && leadsToStory($0, on: address) }
+    }
+
+    /// Whether the link around a picture goes to another page, and not to
+    /// the picture itself at its full size.
+    static func leadsToStory(_ link: Element, on page: URL) throws -> Bool {
+        let isImage = ["jpg", "jpeg", "png", "webp", "gif", "avif"]
+            .contains(URL(string: try link.attr("abs:href"))?.pathExtension.lowercased() ?? "")
+        return try !isImage && leadsElsewhere(link, on: page)
     }
 
     /// A page can hold a picture twice, for wide and for narrow screens, and

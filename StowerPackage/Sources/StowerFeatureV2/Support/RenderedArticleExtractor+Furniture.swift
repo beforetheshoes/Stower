@@ -15,6 +15,10 @@ extension RenderedArticleExtractor {
         var author: String?
         var siteName: String?
         var hasDate: Bool
+        var deck: String?
+        /// Whether this is the copy shown until the page has been rendered,
+        /// which has no Readability to say where the article is.
+        var isTextFirst = false
     }
 
     /// One thing after another, as a reader meets them: a paragraph, a
@@ -43,12 +47,23 @@ extension RenderedArticleExtractor {
     /// matters: a promotion must be gone before what is left can be told to
     /// come before or after the prose.
     static func removeFurniture(_ article: Element, facts: HeaderFacts, sourceURL: URL) throws {
+        try settleDisclosures(article)
+        try removeAuthorBox(article)
         try removeWordedFurniture(article)
+        try removeStoriesBelow(article, sourceURL: sourceURL)
+        try removePageAroundText(article, facts: facts, sourceURL: sourceURL)
         try removeStoryCards(article, sourceURL: sourceURL)
         try removeRepeatedProducts(article)
         try removeAuthorBiography(article, author: facts.author)
         try removeRepeatedHeader(article, facts: facts, sourceURL: sourceURL)
         try trimTrailingLinks(article, sourceURL: sourceURL)
+        if facts.isTextFirst {
+            // The title of a section whose script has yet to fill it in.
+            for unit in try units(in: article).reversed() {
+                guard unit.isHeading, try unit.element.parent()?.children().select("p").isEmpty() == true else { break }
+                try unit.element.remove()
+            }
+        }
     }
 
     // MARK: - Reading the article
@@ -63,7 +78,8 @@ extension RenderedArticleExtractor {
                 result += try units(in: child)
                 continue
             }
-            let text = cleanText(try child.text())
+            // Some sites hyphenate every word themselves.
+            let text = cleanText(try child.text()).replacingOccurrences(of: "\u{AD}", with: "")
             let isMedia = ["img", "video", "audio", "picture", "svg"].contains(tag)
             guard try !text.isEmpty || isMedia || !child.select("img, video, audio, svg").isEmpty() else { continue }
             let linked = tag == "a" || child.hasAncestor(matching: ["a"])
@@ -113,7 +129,7 @@ extension RenderedArticleExtractor {
         return false
     }
 
-    private static func matches(_ text: String, _ pattern: String) -> Bool {
+    static func matches(_ text: String, _ pattern: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
@@ -125,7 +141,7 @@ extension RenderedArticleExtractor {
     ]
 
     /// Whole passages asking for money or an address, which read as prose.
-    private static let promotionClassParts = ["promo-", "-promo", "call-to-action", "after-content", "after-entry", "after-post"]
+    private static let promotionClassParts = ["promo-", "-promo", "call-to-action", "after-content", "after-entry", "after-post", "content-cta"]
 
     /// Lists a page's script fills in when they are opened. Saved, they are
     /// a row of placeholders.
@@ -135,6 +151,10 @@ extension RenderedArticleExtractor {
     /// article is sanitised, which takes the evidence with it.
     static func removeMarkedFurniture(_ article: Element) throws {
         try article.select("annotation, annotation-xml, .ltx_tag_item, #siteSub, iframe[src*=disqus.com]").remove()
+        for biography in try article.select("[class~=^authors?$] > .about, [class~=^authors?$] > .bio").array()
+        where try biography.text().count <= 600 {
+            try biography.remove()
+        }
         try listAuthors(article)
         try moveAuthorNotes(article)
         for player in try article.select("lite-youtube[videoid]").array() {
@@ -176,7 +196,7 @@ extension RenderedArticleExtractor {
     }
 
     /// Removes an element, and the section it leaves with only a heading.
-    private static func removeWithHeading(_ element: Element, in article: Element) throws {
+    static func removeWithHeading(_ element: Element, in article: Element) throws {
         var parent = element.parent()
         try element.remove()
         while let section = parent, section !== article, try units(in: section).allSatisfy(\.isHeading) {
@@ -279,15 +299,24 @@ extension RenderedArticleExtractor {
     private static let disclosure = [
         "independently (selected|chosen|reviewed|tested)[^.]*\\.[^.]*\\b(buy|purchase|commission|compensation)\\b",
         "\\bwe (may|might|could) (earn|receive|get)\\b[^.]*\\b(commission|compensation)\\b",
+        "\\bparticipa(tes|nt) in the\\b[^!?]*\\baffiliate (advertising )?programs?\\b",
     ]
     private static let pitch = [
         "^follow (topics|authors)\\b",
         "\\baccept money for (coverage|interviews)\\b.*\\bsuch an offer or request\\b",
+        "^donate (now|today)\\b",
+        "\\bsupport from readers\\b",
+        "^(add (us|.{1,40}) (as (a )?preferred source|(to|on) google)\\b|add as (a )?preferred source|click to tell google)",
+        "^keep up with .{1,40}:$",
+        "^(get|discover|join|receive|find)\\b.{0,90}\\bour (\\w+ )?newsletters?\\b.{0,30}$",
+        "^paypal, venmo \\(@.{0,60}$",
+        "^.{0,60}\\bsubscribe to (our|the|my|his|her|their) .{0,40}newsletter\\b.{0,40}$",
         "\\bsign up (to receive|for|to get) (our|the|a|his|her|their)\\b.{0,60}\\b(newsletter|stories|email|inbox|briefing)",
     ]
     /// Never the name of a section.
     private static let interjection = """
         ^(sponsor(ed)? (message|content)|advertisement|advertiser content( from)?|paid content|keep screen awake\
+        |article continues (after|below).{0,40}|read later|edit this (listing|page|article)|make an edit|add photos\
         |share this( \\w+)?|.{0,80}\\bget the app)$
         """
     /// The name of a section of links, unless prose follows it.
@@ -297,14 +326,15 @@ extension RenderedArticleExtractor {
         |more (stories|articles|posts|like this)|(you )?(may|might) also (like|enjoy)|recommended( (for you|reading|stories))?\
         |explore more:?|sponsor & subscribe|subscribe to .{1,50}|sign up for .{1,50}|follow us.{0,40}\
         |(previous|next) (article|post|story)|filed under:?.{0,60}|leave a (comment|reply)\
-        |(reviews|comments) ?\\(\\d+\\)|\\d+ (comments|reviews))$
+        |see (more|all)( (posts|stories|articles))?( (about|in|on))?|(related )?tags|(email |our )?newsletter|(reviews|comments) ?\\(\\d+\\)|\\d+ (comments|reviews)) ?:?$
         """
 
     static func removeWordedFurniture(_ article: Element) throws {
         guard try containsProse(article) else { return }
         for unit in try units(in: article) where unit.text.count <= 400 && unit.tag != "blockquote" && !unit.isList {
             guard isAttached(unit.element, to: article) else { continue }
-            if disclosure.contains(where: { matches(unit.text, $0) }) {
+            let isRights = unit.tag != "figure" && matches(unit.text, "^(©|copyright\\b).{0,120}\\ball rights reserved\\.?$")
+            if isRights || disclosure.contains(where: { matches(unit.text, $0) }) {
                 try unit.element.remove()
             } else if pitch.contains(where: { matches(unit.text, $0) }) || matches(unit.text, interjection) {
                 try surroundings(of: unit.element, in: article).remove()
@@ -390,9 +420,10 @@ extension RenderedArticleExtractor {
         let prose = all.filter(\.isProse)
         let biographies = all.filter { unit in
             unit.text.count <= 600 && names.contains { name in
-                unit.text.hasPrefix(name) && matches(
-                    String(unit.text.dropFirst(name.count)),
-                    "^,? (is (an?|the)|covers|writes|reports|has (been|written|covered)|joined|was previously)\\b"
+                // "Based in Seoul, Ada Byron writes about cities."
+                matches(
+                    unit.text,
+                    "^(based in [^.]{1,40}, )?\(NSRegularExpression.escapedPattern(for: name)),? (is (an?|the)|cover(s|ed)|writes|reports|has (been|written|covered)|joined|was previously)\\b"
                 )
             }
         }
@@ -418,8 +449,13 @@ extension RenderedArticleExtractor {
     static func removeRepeatedHeader(_ article: Element, facts: HeaderFacts, sourceURL: URL) throws {
         let all = try units(in: article)
         guard let start = all.firstIndex(where: \.isProse) else { return }
-        for unit in all[..<start] {
-            if unit.isPicture, try isPictureOfTitle(unit.element, facts.title) {
+        for (index, unit) in all[..<start].enumerated() {
+            if index + 2 < start, all[index + 1].isPicture, !unit.isPicture, all[index + 2].text == unit.text,
+               index == 0 || !all[index - 1].isPicture {
+                // The caption, set above the photo for one width of page
+                // and below it for another.
+                try unit.element.remove()
+            } else if unit.isPicture, try isPictureOfTitle(unit.element, facts.title) {
                 try unit.element.remove()
             } else if unit.isPicture {
                 let images = unit.tag == "img" ? [unit.element] : try unit.element.select("img").array()
@@ -437,6 +473,12 @@ extension RenderedArticleExtractor {
                     try unit.element.remove()
                 }
             }
+            guard isAttached(unit.element, to: article), !unit.isPicture else { continue }
+            if try isPageHeader(unit, in: article, facts: facts, sourceURL: sourceURL) {
+                try unit.element.remove()
+            } else if unit.isHeading, let deck = facts.deck, comparableHeadingText(deck) == comparableHeadingText(unit.text) {
+                try unit.element.tagName("p")
+            }
         }
     }
 
@@ -448,7 +490,7 @@ extension RenderedArticleExtractor {
     }
 
     /// Whether `text` says nothing but who wrote the article and when.
-    private static func repeats(_ text: String, _ facts: HeaderFacts) -> Bool {
+    static func repeats(_ text: String, _ facts: HeaderFacts) -> Bool {
         var rest = text
         var found = false
         func strip(_ pattern: String, counts: Bool) {
@@ -467,6 +509,7 @@ extension RenderedArticleExtractor {
             strip("\\d{1,2}:\\d{2}( ?[ap]\\.?m\\.?)?( ?[a-z]{2,4}\\b)?", counts: false)
         }
         strip("\\b\\d+ min(ute)?s? read\\b", counts: true)
+        strip("\\b[\\d,]+ words\\b", counts: true)
         if let site = facts.siteName, !site.isEmpty {
             strip(NSRegularExpression.escapedPattern(for: site), counts: false)
         }

@@ -82,8 +82,18 @@ func parseDate(_ raw: String) -> Date? {
 
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.date(from: raw)
+    // "22nd December 2026"
+    let text = cleanText(raw).trimmingCharacters(in: .whitespaces)
+        .replacingOccurrences(of: "(?<=\\d)(st|nd|rd|th)\\b", with: "", options: .regularExpression)
+    for format in [
+        "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd HH:mm:ss Z zzz", "MMMM d, yyyy", "MMM d, yyyy", "d MMMM yyyy", "d MMM yyyy",
+    ] {
+        formatter.dateFormat = format
+        if let value = formatter.date(from: text) {
+            return value
+        }
+    }
+    return nil
 }
 
 func nonEmpty(_ value: String?) -> String? {

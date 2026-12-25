@@ -104,7 +104,28 @@ struct ArticleHeaderAndHeadingTests {
         ("Disproof Leaves Scientists Reeling | Quanta Magazine", "https://www.quantamagazine.org/x", "Quanta Magazine", "Disproof Leaves Scientists Reeling"),
         ("Denim - Wikipedia", "https://en.wikipedia.org/wiki/Denim", "Wikimedia Foundation, Inc.", "Denim"),
         ("Excited to Wear This Fall — Die, Workwear!", "https://dieworkwear.com/x", "Die, Workwear!", "Excited to Wear This Fall"),
+        ("The $1,300 Levi's Quality Test: Old vs. New Denim | FashionBeans", "https://www.fashionbeans.com/x", "FashionBeans", "The $1,300 Levi's Quality Test: Old vs. New Denim"),
+        ("Old vs. New Denim | FashionBeans", "https://www.fashionbeans.com/x", "", "Old vs. New Denim"),
+        ("Old vs. New Denim| FashionBeans", "https://www.fashionbeans.com/x", "FashionBeans", "Old vs. New Denim"),
+        ("Cold War broadcasts : NPR", "https://www.npr.org/x", "NPR", "Cold War broadcasts"),
+        ("Old vs. New Denim // Fashion Beans", "https://www.fashionbeans.com/x", "", "Old vs. New Denim"),
+        ("Old vs. New Denim :: FashionBeans", "https://www.fashionbeans.com/x", "FashionBeans", "Old vs. New Denim"),
+        ("Old vs. New Denim / FashionBeans", "https://www.fashionbeans.com/x", "FashionBeans", "Old vs. New Denim"),
+        ("Old vs. New Denim ~ FashionBeans", "https://www.fashionbeans.com/x", "FashionBeans", "Old vs. New Denim"),
+        ("Old vs. New Denim ‹ FashionBeans", "https://www.fashionbeans.com/x", "FashionBeans", "Old vs. New Denim"),
+        ("A Mosaic Floor | Smithsonian", "https://www.smithsonianmag.com/x", "Smithsonian Magazine", "A Mosaic Floor"),
+        ("A Good Watch | The Hodinkee Blog", "https://www.hodinkee.com/x", "Hodinkee", "A Good Watch"),
+        ("A Good Watch - Reviews - Hodinkee", "https://www.hodinkee.com/x", "Hodinkee", "A Good Watch - Reviews"),
+        // The site's name first.
+        ("Literary Hub » Lit Hub Daily: December 23, 2026", "https://lithub.com/x", "Literary Hub", "Lit Hub Daily: December 23, 2026"),
+        ("FashionBeans | Old vs. New Denim", "https://www.fashionbeans.com/x", "FashionBeans", "Old vs. New Denim"),
         // Not the site's name: part of the headline.
+        ("Red | Blue", "https://www.example.com/x", "Example", "Red | Blue"),
+        ("What We Learned From 1984 / 2024", "https://www.example.com/x", "Example", "What We Learned From 1984 / 2024"),
+        ("The Case Against Example", "https://www.example.com/x", "Example", "The Case Against Example"),
+        ("Why We Started: Example", "https://www.example.com/x", "Example", "Why We Started: Example"),
+        ("Example: The Story of a Name", "https://www.example.com/x", "Example", "Example: The Story of a Name"),
+        ("Three Lives - Vox Populi", "https://www.vox.com/x", "Vox", "Three Lives - Vox Populi"),
         ("Self-Driving Cars - A History", "https://www.example.com/x", "Example", "Self-Driving Cars - A History"),
         ("Example | Example", "https://www.example.com/x", "Example", "Example"),
     ])
@@ -113,6 +134,13 @@ struct ArticleHeaderAndHeadingTests {
         let result = try reader(page, readability: MozillaReadabilityResult(title: raw), url: try #require(URL(string: url)))
         #expect(result.extraction.title == expected)
         #expect(try result.header.select("h1").text() == expected)
+    }
+
+    @Test
+    func aHeadlineThatOpensWithTheSiteNameKeepsIt() throws {
+        let page = "<head><meta property='og:site_name' content='Vox'></head><body><h1>Vox – A History</h1><article><p>\(prose)</p></article></body>"
+        let result = try reader(page, readability: MozillaReadabilityResult(title: "Vox – A History | Vox"), url: try #require(URL(string: "https://www.vox.com/x")))
+        #expect(result.extraction.title == "Vox – A History")
     }
 
     @Test
@@ -226,6 +254,15 @@ struct ArticleHeaderAndHeadingTests {
     func theDefaultFontNamesOneTheReaderPageCanLoad() {
         // WebKit does not resolve 'New York' by name; `ui-serif` is New York.
         #expect(ReaderAppearanceSettings().readerCSS(pageWidth: 390).contains("font-family: ui-serif"))
+    }
+
+    /// Without hyphens, justified text on a phone has gaps as wide as words.
+    @Test
+    func justifiedTextIsHyphenated() {
+        let justified = ReaderAppearanceSettings(justification: .justified).readerCSS(pageWidth: 390)
+        #expect(justified.contains("hyphens: auto"))
+        #expect(justified.contains("td, th, pre, code { text-align: left; -webkit-hyphens: manual; hyphens: manual; }"))
+        #expect(!ReaderAppearanceSettings(justification: .leading).readerCSS(pageWidth: 390).contains("hyphens"))
     }
 
     @Test
