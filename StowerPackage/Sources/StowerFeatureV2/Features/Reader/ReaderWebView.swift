@@ -305,10 +305,15 @@ public struct ReaderWebView: View {
         } else {
             session.hasRestoredPosition = true
         }
-        if isWebViewFormat, let onUnreadable, await ReaderOriginalPage.looksBlank(page) {
-            onUnreadable()
+        let isBlank = if isWebViewFormat, onUnreadable != nil {
+            await ReaderOriginalPage.looksBlank(page)
+        } else {
+            false
         }
         guard session.loadKey == loadKey, session.page === page else { return }
+        if isBlank {
+            onUnreadable?()
+        }
 
         ReaderProgressCoordinator.shared.register(page)
         withAnimation(.easeOut(duration: 0.18)) {

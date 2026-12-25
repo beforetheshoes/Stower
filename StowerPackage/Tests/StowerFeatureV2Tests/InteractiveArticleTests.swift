@@ -191,6 +191,20 @@ struct InteractiveArticleReaderTests {
         await store.skipInFlightEffects(strict: false)
     }
 
+    /// An imported website, or a page with no text, has no Reader View.
+    @Test(arguments: [0, 1])
+    func aPageWithNothingElseToShowStays(captureVersion: Int) async {
+        var item = saved
+        item.captureVersion = captureVersion
+        var state = ReaderFeature.State(item: item)
+        state.document = captureVersion == 0 ? document : ReaderDocument(title: "", blocks: [])
+        let store = store(state, sourceHTML: nil)
+
+        await store.send(.originalPageUnreadable)
+
+        #expect(store.state.effectiveRenderFormat == .webView)
+    }
+
     @Test(.dependencies { $0.controlRepositoryWrites() })
     func theCorrectedFormatIsKeptAndNothingIsSynced() async throws {
         let database = try StowerDatabase.makeDatabase()

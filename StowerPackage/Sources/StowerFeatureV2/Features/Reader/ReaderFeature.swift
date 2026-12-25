@@ -768,8 +768,10 @@ public struct ReaderFeature {
                 return .none
 
             case .originalPageUnreadable:
-                // For this visit only. A page that was asked for stays.
-                if state.renderModeOverride == nil {
+                // For this visit only. A page that was asked for stays, and
+                // so does one that has no text to show instead.
+                if state.renderModeOverride == nil, state.item?.captureVersion ?? 0 > 0,
+                   state.document?.blocks.isEmpty == false {
                     state.renderModeOverride = .structuredV1
                 }
                 return .none
