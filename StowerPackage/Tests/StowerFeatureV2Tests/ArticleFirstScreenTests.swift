@@ -317,6 +317,8 @@ struct ArticleFirstScreenTests {
 
     @Test(arguments: [
         "<div class='insert-post-ads'><span>Article continues after advertisement</span></div>",
+        "<div id='headlineaudio'><div class='audio-module'><h4 class='audio-module-title'>A Story</h4><a class='audio-module-listen' href='https://media.example.com/a.mp3'><b>Listen</b> <span>· </span><span>3:53</span></a><ul class='audio-module-more-tools'><li><a href='https://media.example.com/a.mp3'>Download</a></li><li><b><code>&lt;iframe src='https://www.example.com/player'&gt;</code></b></li></ul></div></div>",
+        "<div class='podcast-tools podcast-tools--1'><img src='https://www.example.com/show.jpg' alt='SW'><p>All Things Considered</p></div>",
         "<div class='teads-inread'><div><div class='teads-ui-components-label'>ADVERTISING</div><div class='teads-player'></div></div></div>",
         "<div class='gated-content-cta'><h2>Join All Access to unlock our archive</h2><p>Get access to everything we have ever published, plus exclusive features, with a subscription to the site.</p></div>",
         "<div data-audience='non-subscriber'>Meet <a href='/workshops'>our workshops</a> on design.</div>",

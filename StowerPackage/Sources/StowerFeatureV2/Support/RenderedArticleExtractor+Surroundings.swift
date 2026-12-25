@@ -19,6 +19,10 @@ extension RenderedArticleExtractor {
     /// sanitised, which takes the evidence with it.
     static func removePageControls(_ article: Element, sourceURL: URL) throws {
         try article.select("[data-audience=non-subscriber], .mw-editsection").remove()
+        // A radio story's player: its buttons, and the code to embed it.
+        for player in try article.select(".audio-module, .podcast-tools").array() where try proseLength(player) == 0 {
+            try player.remove()
+        }
         for trail in try article.select("[class*=breadcrumb]").array() where try proseLength(trail) == 0 {
             try trail.remove()
         }
