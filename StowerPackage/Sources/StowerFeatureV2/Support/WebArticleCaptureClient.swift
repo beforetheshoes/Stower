@@ -234,6 +234,7 @@ final class WebArticleCaptureSession {
         indexed.processingState = completeness == .complete ? .ready : .partial
         indexed.processingError = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         indexed.sourceHTML = renderedHTML
+        extraction.addLeadPhoto(above: indexed.document)
 
         do {
             try await navigator.load(timeout: .seconds(15)) {
@@ -252,6 +253,7 @@ final class WebArticleCaptureSession {
             completeness = .partial
             warnings.append("Some images had not finished loading when the page was saved.")
         }
+        try await javascriptVoid(RenderedArticleExtraction.dropUnusableLeadPhotoJavaScript)
         let readerArchive = try await archiver.archive()
         let captureID = UUID()
         let artifact = try await ArticleCapturePackage.stageFitting(

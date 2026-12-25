@@ -8,10 +8,15 @@ import WebKit
 /// transitions from sharing a page while SwiftUI dismantles the previous view.
 @MainActor
 @Observable
-private final class ReaderWebViewSession {
+final class ReaderWebViewSession {
     struct LoadKey: Hashable {
         let contentVersion: Int
         let itemID: UUID
+    }
+
+    struct ShownPage: Identifiable {
+        let page: WebPage
+        var id: ObjectIdentifier { ObjectIdentifier(page) }
     }
 
     var archiveServer: LocalArchiveServer?
@@ -28,9 +33,23 @@ private final class ReaderWebViewSession {
     /// the reader never paints a blank page or a mid-load jump.
     var isRevealed = false
     var loadKey: LoadKey?
+    var showsOriginal = false
     var page: WebPage?
+    /// The page this one takes the place of, on screen until this one is
+    /// ready, so that a finished save does not blank what is being read.
+    private(set) var previousPage: WebPage?
 
-    func beginLoading(_ key: LoadKey) {
+    /// The pages to show, the one being loaded last and on top.
+    func shownPages() -> [ShownPage] {
+        [previousPage, page].compactMap { $0.map(ShownPage.init) }
+    }
+
+    func beginLoading(_ key: LoadKey, keepingPage: Bool) {
+        if !keepingPage {
+            previousPage = nil
+        } else if isRevealed {
+            previousPage = page
+        }
         ReaderProgressCoordinator.shared.unregister(page)
         archiveServer?.stop()
         archiveServer = nil
@@ -49,12 +68,18 @@ private final class ReaderWebViewSession {
         isRevealed = false
         loadKey = nil
         page = nil
+        previousPage = nil
+    }
+
+    func reveal() {
+        isRevealed = true
+        previousPage = nil
     }
 
     /// Forwards a position report from the page's runtime, ignoring reports
     /// from a page that is no longer this session's.
     func reportProgress(_ report: ReaderProgressReport) {
-        guard let page else { return }
+        guard let page, previousPage == nil else { return }
         ReaderProgressCoordinator.shared.report(report, from: page)
     }
 }
@@ -192,18 +217,18 @@ public struct ReaderWebView: View {
         ZStack {
             appearance.backgroundColor
 
-            if let page = session.page {
-                WebView(page)
+            ForEach(session.shownPages()) { shown in
+                WebView(shown.page)
                     .webViewContentBackground(.hidden)
                     // Blur text as it scrolls under the status bar and the
                     // Liquid Glass toolbar instead of drawing through them.
                     .scrollEdgeEffectStyle(.soft, for: .top)
-                    .opacity(session.isRevealed ? 1 : 0)
+                    .opacity(session.isRevealed || shown.page !== session.page ? 1 : 0)
             }
 
             // Heavy original pages can take seconds to load; show a spinner
             // only once the wait is long enough to notice.
-            if !session.isRevealed {
+            if !session.isRevealed, session.previousPage == nil {
                 RevealProgressView()
             }
         }
@@ -302,8 +327,10 @@ public struct ReaderWebView: View {
         guard session.loadKey == loadKey, session.page === page else { return }
 
         ReaderProgressCoordinator.shared.register(page)
-        withAnimation(.easeOut(duration: 0.18)) {
-            session.isRevealed = true
+        // Over an earlier page there is nothing to fade in from: the photo
+        // both of them show would dim and come back.
+        withAnimation(session.previousPage == nil ? .easeOut(duration: 0.18) : nil) {
+            session.reveal()
         }
     }
 
@@ -314,7 +341,13 @@ public struct ReaderWebView: View {
             ReaderProgressCoordinator.shared.register(session.page)
             return
         }
-        session.beginLoading(loadKey)
+        // Another article, or this one's original page, is not a newer copy
+        // of what is on screen.
+        session.beginLoading(
+            loadKey,
+            keepingPage: session.loadKey?.itemID == itemID && session.showsOriginal == isWebViewFormat
+        )
+        session.showsOriginal = isWebViewFormat
 
         let hasArchive = AssetArchiver.archiveExists(for: itemID)
         session.hasArchive = hasArchive

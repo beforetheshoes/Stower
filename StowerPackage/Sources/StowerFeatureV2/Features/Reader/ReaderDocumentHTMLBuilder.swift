@@ -61,11 +61,7 @@ public enum ReaderDocumentHTMLBuilder {
         html += "<body>\n"
         html += "<article class=\"stower-article\">\n"
 
-        // For YouTube documents the first body block is already a rich
-        // thumbnail card, so skip the header's banner image to avoid
-        // duplicating the same thumbnail twice in the reader.
-        let suppressHero = isYouTubeDocument(document) || opensWithLeadImage(document, of: item)
-        html += renderHeader(item: item, suppressHero: suppressHero)
+        html += renderHeader(item: item, leadPhoto: LeadPhoto.address(item.heroImageURL, above: document))
 
         for (index, block) in document.blocks.enumerated() {
             html += renderBlock(block, index: index)
@@ -120,29 +116,7 @@ public enum ReaderDocumentHTMLBuilder {
 
     // MARK: - Header
 
-    /// Returns true when the first body block is a YouTube video card — in
-    /// that case the reader suppresses the header's hero image because the
-    /// card itself shows the same thumbnail at full width.
-    private static func isYouTubeDocument(_ document: ReaderDocument) -> Bool {
-        if case let .video(media) = document.blocks.first,
-           media.providerName == "YouTube" {
-            return true
-        }
-        return false
-    }
-
-    /// Whether the article shows its lead image itself, near the top, where
-    /// drawing it in the header as well would show the same photo twice.
-    private static func opensWithLeadImage(_ document: ReaderDocument, of item: SavedItem) -> Bool {
-        guard let hero = item.heroImageURL, !hero.isEmpty else { return false }
-        let identity = mediaIdentity(hero)
-        return document.blocks.prefix(8).contains { block in
-            guard case .figure(let media) = block else { return false }
-            return mediaIdentity(media.sourceURL) == identity
-        }
-    }
-
-    private static func renderHeader(item: SavedItem, suppressHero: Bool = false) -> String {
+    private static func renderHeader(item: SavedItem, leadPhoto: String?) -> String {
         var html = "<header class=\"stower-header\" data-block-index=\"-1\">\n"
         html += "  <h1 class=\"stower-title\">\(escapeHTML(item.title))</h1>\n"
 
@@ -175,12 +149,11 @@ public enum ReaderDocumentHTMLBuilder {
             html += "  <div class=\"stower-meta\">\(metaPieces.joined(separator: " &middot; "))</div>\n"
         }
 
-        if !suppressHero,
-           let hero = item.heroImageURL, !hero.isEmpty, isSafeHTTPURL(hero) {
+        if let leadPhoto {
             // Lazy so a slow image does not hold back the page: the reader
             // is revealed when the page has loaded, and the words are there
             // long before a remote picture is.
-            html += "  <img class=\"stower-hero\" loading=\"lazy\" src=\"\(attrEscape(hero))\" alt=\"\">\n"
+            html += "  <img class=\"stower-hero\" loading=\"lazy\" src=\"\(attrEscape(leadPhoto))\" alt=\"\">\n"
         }
 
         html += "  <hr class=\"stower-header-rule\">\n"
@@ -896,18 +869,28 @@ public enum ReaderDocumentHTMLBuilder {
       // A lead image that turns out to be an icon, a spacer or a title set
       // as a graphic is worse stretched across the page than no image, and
       // one that cannot be fetched leaves a hole. Only its real size says
-      // which it is.
+      // which it is. One failure can be the connection, so it is asked for
+      // once more.
       (function() {
         var hero = document.querySelector('.stower-hero');
         if (!hero) return;
         function check() {
           if (hero.naturalWidth < 200 || hero.naturalHeight < 100) hero.remove();
         }
+        var hasFailed = false;
+        function retry() {
+          if (hasFailed) { hero.remove(); return; }
+          hasFailed = true;
+          // Until the image lets go of the failed load, asking for the same
+          // address again only gets that failure back.
+          var source = hero.src;
+          hero.removeAttribute('src');
+          setTimeout(function() { hero.src = source; }, 1500);
+        }
+        hero.addEventListener('load', check);
+        hero.addEventListener('error', retry);
         if (hero.complete) {
-          check();
-        } else {
-          hero.addEventListener('load', check);
-          hero.addEventListener('error', function() { hero.remove(); });
+          if (hero.naturalWidth > 0) { check(); } else { retry(); }
         }
       })();
 
