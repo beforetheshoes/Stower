@@ -1,4 +1,5 @@
 import Foundation
+import StowerData
 import SwiftSoup
 
 /// Takes out what a page puts around, between and after the paragraphs of
@@ -161,6 +162,14 @@ extension RenderedArticleExtractor {
             let frame = Element(try Tag.valueOf("iframe"), article.getBaseUri())
             try frame.attr("src", "https://www.youtube.com/watch?v=" + player.attr("videoid"))
             try player.replaceWith(frame)
+        }
+        // One waiting for a script, or for consent to cookies, still says
+        // which video it is for.
+        for frame in try article.select("iframe:not([src])[data-src]").array() {
+            let address = try frame.attr("abs:data-src")
+            if let url = URL(string: address), YouTubeURLDetector.match(url) != nil {
+                try frame.attr("src", address)
+            }
         }
         let length = try article.text().count
         for element in try article.select("[class]").array() where isAttached(element, to: article) {

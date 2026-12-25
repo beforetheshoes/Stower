@@ -260,6 +260,8 @@ final class WebArticleCaptureSession {
         indexed.sourceHTML = renderedHTML
         extraction.addLeadPhoto(above: indexed.document)
 
+        let readerHTML = extraction.readerHTML
+        async let posters: Void = ReaderVideoPoster.live.save(forVideosIn: readerHTML)
         do {
             try await navigator.load(timeout: .seconds(15)) {
                 self.webView.loadHTMLString(extraction.readerHTML, baseURL: finalURL)
@@ -279,6 +281,7 @@ final class WebArticleCaptureSession {
         }
         try await javascriptVoid(RenderedArticleExtraction.dropUnusableLeadPhotoJavaScript)
         let readerArchive = try await archiver.archive()
+        await posters
         let captureID = UUID()
         let artifact = try await ArticleCapturePackage.stageFitting(
             captureID: captureID,

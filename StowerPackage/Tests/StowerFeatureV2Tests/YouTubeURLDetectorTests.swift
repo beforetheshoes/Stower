@@ -79,4 +79,17 @@ struct YouTubeURLDetectorTests {
         let url = try #require(URL(string: "https://youtu.be/\(Self.validID)"))
         #expect(YouTubeURLDetector.videoID(from: url) == Self.validID)
     }
+
+    @Test("Reads how far into the video a link starts", arguments: [
+        ("https://www.youtube.com/embed/dQw4w9WgXcQ?start=90", 90),
+        ("https://youtu.be/dQw4w9WgXcQ?t=1m30s", 90),
+        ("https://youtu.be/dQw4w9WgXcQ?t=45s", 45),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m", 3720),
+        ("https://youtu.be/dQw4w9WgXcQ?t=soon", nil),
+        ("https://youtu.be/dQw4w9WgXcQ?t=0", nil),
+        ("https://youtu.be/dQw4w9WgXcQ", nil),
+    ])
+    func startSeconds(input: String, expected: Int?) throws {
+        #expect(YouTubeURLDetector.startSeconds(in: try #require(URL(string: input))) == expected)
+    }
 }
