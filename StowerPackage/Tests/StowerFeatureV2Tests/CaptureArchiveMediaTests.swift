@@ -24,12 +24,15 @@ enum GIFFixture {
         gif[kCGImagePropertyGIFLoopCount] = loopCount
         CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: gif] as CFDictionary)
         var generator = SystemRandomNumberGenerator()
-        for _ in 0..<frames {
+        for frame in 0..<frames {
             var pixels = [UInt8](repeating: 255, count: width * height * 4)
             for pixel in 0..<(width * height) {
                 let isClear = isTransparent && pixel < width * 10
+                let across = sin(Double(pixel % width + frame * 4) / 23)
+                let down = cos(Double(pixel / width + frame * 2) / 17)
                 for channel in 0..<3 {
-                    pixels[pixel * 4 + channel] = isClear ? 0 : UInt8.random(in: 0...255, using: &generator)
+                    let grain = Double.random(in: -30...30, using: &generator)
+                    pixels[pixel * 4 + channel] = isClear ? 0 : UInt8(128 + 45 * across + 45 * down + grain)
                 }
                 pixels[pixel * 4 + 3] = isClear ? 0 : 255
             }
