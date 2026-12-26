@@ -55,6 +55,11 @@ public enum YouTubeURLDetector {
                 let id = pathComponents[1]
                 return isValidVideoID(id) ? Match(videoID: id, form: .shortsVertical) : nil
             }
+            // /live/ID, a broadcast or its recording
+            if pathComponents.first == "live", pathComponents.count >= 2 {
+                let id = pathComponents[1]
+                return isValidVideoID(id) ? Match(videoID: id, form: .watch) : nil
+            }
             // /embed/ID or /v/ID
             if pathComponents.first == "embed" || pathComponents.first == "v",
                pathComponents.count >= 2 {

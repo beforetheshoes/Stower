@@ -19,7 +19,7 @@ The OS 27 minimum is intentional. Foundation Models, current SwiftUI navigation 
 Stower.xcworkspace/              Xcode workspace to open
 Stower.xcodeproj/                Unified iOS/macOS app and extension targets
 Stower/                          Thin SwiftUI app entry point and assets
-StowerShare/                     Share extension
+StowerShare/                     Share extension for iOS, iPadOS, and macOS
 StowerPackage/
   Sources/StowerData/            SQLiteData schema, migrations, repositories, sync
   Sources/StowerFeatureV2/       TCA domains, SwiftUI screens, ingestion, reader

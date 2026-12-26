@@ -54,6 +54,8 @@ public struct ReadableTextClient: Sendable {
     /// The article in a page fetched as is, now or by the share extension
     /// when its link was shared.
     static func readableText(staged: StagedPageStore.Page, sourceURL: URL) async throws -> IngestionResult? {
+        // The link looked like any other and led to a video.
+        guard YouTubeURLDetector.match(staged.finalURL) == nil else { return nil }
         guard let html = decodeHTML(staged.html, declaredEncoding: staged.textEncodingName) else { return nil }
         return try await readableText(html: html, sourceURL: sourceURL, finalURL: staged.finalURL)
     }

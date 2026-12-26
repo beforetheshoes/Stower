@@ -84,7 +84,11 @@ actor CloudAssetStore {
     static let zoneName = "StowerAssetZone"
     static let recordType = "StowerAsset"
 
-    private let container: CKContainer
+    private let containerIdentifier: String
+    /// Made on first use. CloudKit stops a process that asks for a container
+    /// without the entitlement, and the Mac's extensions, which only queue
+    /// saves, do not have it.
+    private lazy var container = CKContainer(identifier: containerIdentifier)
     private var zoneReady = false
 
     private var database: CKDatabase { container.privateCloudDatabase }
@@ -93,7 +97,7 @@ actor CloudAssetStore {
     }
 
     init(containerIdentifier: String) {
-        self.container = CKContainer(identifier: containerIdentifier)
+        self.containerIdentifier = containerIdentifier
     }
 
     func upload(manifest: AssetManifest, fileURL: URL) async throws {

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(STOWER_APP_GROUP)</string>
+	</array>
+	<!-- To read files shared from Finder and other apps. -->
+	<key>com.apple.security.files.user-selected.read-only</key>
+	<true/>
+	<!-- To fetch a shared page at once, so it is ready when Stower opens. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+</dict>
+</plist>

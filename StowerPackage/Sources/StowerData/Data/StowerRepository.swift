@@ -46,6 +46,9 @@ public struct StowerRepository: Sendable {
     public var saveArticleCapture: @Sendable (WebCaptureManifest, [WebCaptureChunk]) async throws -> Void
     public var loadArticleCapture: @Sendable (UUID) async throws -> SyncedWebCapture?
     public var markArticleCaptureInstalled: @Sendable (UUID, UUID, Int) async throws -> Void
+    /// Forgets the page captured for an item, on every device. Returns
+    /// whether there was one.
+    public var removeArticleCapture: @Sendable (UUID) async throws -> Bool
     public var upsertMedia: @Sendable ([MediaDescriptor], UUID) async throws -> Void
     /// Loads a summary only when its quality, prompt version, and current
     /// article contents all match the cached entry.
@@ -200,6 +203,7 @@ extension StowerRepository {
             saveArticleCapture: { _, _ in },
             loadArticleCapture: { _ in nil },
             markArticleCaptureInstalled: { _, _, _ in },
+            removeArticleCapture: { _ in false },
             upsertMedia: { _, _ in },
             loadSummary: { _, _, _ in nil },
             saveSummary: { _, _, _, _ in },
@@ -366,6 +370,7 @@ extension StowerRepository {
             saveArticleCapture: _saveArticleCapture(database: database, scheduleSync: scheduleSync),
             loadArticleCapture: _loadArticleCapture(database: database),
             markArticleCaptureInstalled: _markArticleCaptureInstalled(database: database),
+            removeArticleCapture: _removeArticleCapture(database: database, scheduleSync: scheduleSync),
             upsertMedia: _upsertMedia(database: database),
             loadSummary: _loadSummary(database: database),
             saveSummary: _saveSummary(database: database),

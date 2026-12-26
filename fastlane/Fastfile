@@ -29,12 +29,10 @@ desc "Create the signing certificates and profiles. Run once, locally."
 lane :certs do
   authenticate
   match(type: "appstore", platform: "ios", readonly: false)
-  # The share extension is iOS-only, so macOS needs profiles for the app and the Safari
-  # extension alone.
   match(
     type: "appstore",
     platform: "macos",
-    app_identifier: [APP_ID, SAFARI_ID],
+    app_identifier: [APP_ID, SHARE_ID, SAFARI_ID],
     additional_cert_types: ["mac_installer_distribution"],
     readonly: false
   )
@@ -195,7 +193,7 @@ platform :mac do
     match(
       type: "appstore",
       platform: "macos",
-      app_identifier: [APP_ID, SAFARI_ID],
+      app_identifier: [APP_ID, SHARE_ID, SAFARI_ID],
       additional_cert_types: ["mac_installer_distribution"],
       readonly: ENV["CI"].to_s == "true"
     )
@@ -215,6 +213,7 @@ platform :mac do
       export_options: {
         provisioningProfiles: {
           APP_ID => "match AppStore #{APP_ID} macos",
+          SHARE_ID => "match AppStore #{SHARE_ID} macos",
           SAFARI_ID => "match AppStore #{SAFARI_ID} macos"
         }
       }

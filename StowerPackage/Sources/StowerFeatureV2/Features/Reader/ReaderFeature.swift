@@ -748,7 +748,7 @@ public struct ReaderFeature {
 
             case .retryFinished(let item):
                 if let item {
-                    state.replaceItem(with: item)
+                    state.showRefreshed(item)
                     return .send(.load)
                 } else {
                     state.isLoading = false

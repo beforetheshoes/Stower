@@ -20,6 +20,19 @@ extension ReaderFeature.State {
         }
         item = newItem
     }
+
+    /// Takes a refreshed article and lets go of what is on screen: that is
+    /// from before the refresh, and `load` keeps what it finds.
+    mutating func showRefreshed(_ newItem: SavedItem) {
+        replaceItem(with: newItem)
+        if newItem.captureVersion == 0, newItem.renderFormat != .webView {
+            // It has no original page any more.
+            renderModeOverride = nil
+        }
+        document = nil
+        contents = []
+        sourceHTML = nil
+    }
 }
 
 extension ReaderFeature {

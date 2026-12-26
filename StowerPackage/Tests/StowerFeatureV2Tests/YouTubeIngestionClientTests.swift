@@ -103,7 +103,7 @@ struct YouTubeIngestionClientTests {
         #expect(result.title == "Never Gonna Give You Up")
         #expect(result.author == "Rick Astley")
         #expect(result.siteName == "YouTube")
-        #expect(result.heroImageURL == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        #expect(result.heroImageURL == "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg")
         #expect(result.processingState == .ready)
         #expect(result.renderFormat == .structuredV1)
         #expect(result.hasRichMedia)
@@ -127,29 +127,66 @@ struct YouTubeIngestionClientTests {
         #expect(posterLocal.hasSuffix("yt-\(Self.videoID).jpg"))
         #expect(FileManager.default.fileExists(atPath: posterLocal))
 
-        // Document structure: first block is the video card, followed by one
-        // paragraph per non-empty line of the description.
+        // Document structure: the video card, then the description with its
+        // line breaks kept.
         let blocks = result.document.blocks
-        #expect(blocks.count == 4)
+        #expect(blocks.count == 2)
         if case .video = blocks[0] {} else {
             Issue.record("expected first block to be .video")
         }
-        let paragraphTexts: [String] = blocks.dropFirst().compactMap { block in
-            guard case let .paragraph(inlines) = block else { return nil }
-            return inlines.compactMap { inline in
-                if case let .text(value) = inline {
-                    return value
-                } else {
-                    return nil
-                }
-            }
-            .joined()
-        }
-        #expect(paragraphTexts == [
-            "First paragraph of the full description.",
-            "Second paragraph — still meaningful.",
-            "Third paragraph with more detail.",
+        #expect(blocks.last == .paragraph([
+            .text("First paragraph of the full description."),
+            .lineBreak,
+            .text("Second paragraph — still meaningful."),
+            .lineBreak,
+            .text("Third paragraph with more detail."),
+        ]))
+    }
+
+    @Test
+    func descriptionKeepsItsGroupsOfLinesAndItsLinks() async throws {
+        let scratch = Self.makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let page = ##"""
+        <script>var ytInitialPlayerResponse = {"videoDetails":{"shortDescription":"What happened, and why.\n\n0:00 Suspicious closure\n1:00 Corporate partnerships\n\nMore: https://example.com/notes (free)"}};</script>
+        """##
+        let client = YouTubeIngestionClient.make(
+            fetch: Self.makeFetch(oembedBody: Self.oembedJSON, watchBody: page),
+            downloadImage: { _ in Data([0xFF, 0xD8, 0xFF]) },
+            imageStorageDirectory: scratch
+        )
+
+        let result = try await client.ingest(.init(videoID: Self.videoID, form: .watch), Self.watchURL)
+
+        #expect(Array(result.document.blocks.dropFirst()) == [
+            .paragraph([.text("What happened, and why.")]),
+            .paragraph([.text("0:00 Suspicious closure"), .lineBreak, .text("1:00 Corporate partnerships")]),
+            .paragraph([
+                .text("More: "),
+                .link(label: "https://example.com/notes", url: "https://example.com/notes"),
+                .text(" (free)"),
+            ]),
         ])
+    }
+
+    /// Only videos uploaded in HD have the large thumbnail.
+    @Test
+    func theSmallThumbnailIsUsedWhenThereIsNoLargeOne() async throws {
+        let scratch = Self.makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let client = YouTubeIngestionClient.make(
+            fetch: Self.makeFetch(oembedBody: Self.oembedJSON, watchBody: Self.watchPageHTML),
+            downloadImage: { url in
+                guard !url.path.contains("maxres") else { throw URLError(.badServerResponse) }
+                return Data([0xFF, 0xD8, 0xFF])
+            },
+            imageStorageDirectory: scratch
+        )
+
+        let result = try await client.ingest(.init(videoID: Self.videoID, form: .watch), Self.watchURL)
+
+        #expect(result.heroImageURL == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        #expect(result.media.first?.posterLocalURL != nil)
     }
 
     // MARK: - Falls back to og:description when ytInitialPlayerResponse is absent

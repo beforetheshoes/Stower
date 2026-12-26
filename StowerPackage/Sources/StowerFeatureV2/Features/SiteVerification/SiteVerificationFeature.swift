@@ -86,7 +86,9 @@ public struct SiteVerificationFeature {
                         // The usual save or refresh, reading the page that is
                         // already open instead of fetching it.
                         let item = try await withDependencies {
-                            $0.urlIngestionClient = URLIngestionClient { _ in try await page.capture().ingestion }
+                            $0.urlIngestionClient = URLIngestionClient { url in
+                                try await URLIngestionClient.articleOrVideo(from: url) { try await page.capture() }
+                            }
                         } operation: {
                             switch target {
                             case .queuedSave(let jobID):

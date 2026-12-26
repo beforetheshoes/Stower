@@ -31,12 +31,14 @@ public struct URLIngestionClient: Sendable {
     public static let live = URLIngestionClient { url in
         @Dependency(\.webArticleCaptureClient)
         var webArticleCaptureClient
+        @Dependency(\.youTubeIngestionClient)
+        var youTubeIngestionClient
         // Short-circuit for YouTube URLs. The watch page is a JS shell with no
         // article-extractable content, so we bypass the HTML fetch entirely
         // and build the ingestion result from oEmbed metadata + a cached
         // thumbnail. See YouTubeIngestionClient for details.
         if let match = YouTubeURLDetector.match(url) {
-            return try await YouTubeIngestionClient.live.ingest(match, url)
+            return try await youTubeIngestionClient.ingest(match, url)
         }
 
         // If the URL resolves to a PDF (via Content-Type or a body sniff),
@@ -48,7 +50,28 @@ public struct URLIngestionClient: Sendable {
             return pdfResult
         }
 
-        return try await webArticleCaptureClient.capture(url).ingestion
+        return try await articleOrVideo(from: url) {
+            try await webArticleCaptureClient.capture(url)
+        }
+    }
+
+    /// Captures the article at `url`, or saves the video when that is where
+    /// the link turns out to lead.
+    static func articleOrVideo(
+        from url: URL,
+        capture: () async throws -> CapturedWebArticle
+    ) async throws -> IngestionResult {
+        @Dependency(\.youTubeIngestionClient)
+        var youTubeIngestionClient
+        do {
+            return try await capture().ingestion
+        } catch let link as VideoLinkError {
+            var result = try await youTubeIngestionClient.ingest(link.video, link.address)
+            // The save is known by the link it was asked for with.
+            result.sourceURL = url.absoluteString
+            result.document.sourceURL = url.absoluteString
+            return result
+        }
     }
 }
 

@@ -16,6 +16,7 @@ struct YouTubeURLDetectorTests {
         ("https://youtu.be/dQw4w9WgXcQ", .youtuBe),
         ("https://www.youtube.com/shorts/dQw4w9WgXcQ", .shortsVertical),
         ("https://m.youtube.com/shorts/dQw4w9WgXcQ", .shortsVertical),
+        ("https://www.youtube.com/live/dQw4w9WgXcQ?si=abc", .watch),
         ("https://www.youtube.com/embed/dQw4w9WgXcQ", .embed),
         ("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", .embed),
         ("https://www.youtube.com/v/dQw4w9WgXcQ", .embed),
@@ -37,6 +38,7 @@ struct YouTubeURLDetectorTests {
         "https://www.youtube.com/watch?v=bad!!!chars",     // invalid chars
         "https://youtu.be/",
         "https://www.youtube.com/shorts/",
+        "https://www.youtube.com/live/",
         "https://www.youtube.com/embed/",
         "ftp://www.youtube.com/watch?v=dQw4w9WgXcQ",       // wrong scheme
         "https://fakeyoutube.com/watch?v=dQw4w9WgXcQ",     // lookalike host

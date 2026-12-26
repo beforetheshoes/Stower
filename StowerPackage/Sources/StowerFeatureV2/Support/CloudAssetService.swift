@@ -88,6 +88,11 @@ public enum CloudAssetService {
                 fileURL = scratch
                 scratchToRemove = scratch
             } else {
+                // Saving the item again may have replaced its capture with
+                // something that is not one, which leaves nothing to upload.
+                if let item = try await repository.loadItem(payload.itemID), item.captureVersion == 0 {
+                    return
+                }
                 try? await itemStorageClient.setUploadState(payload.itemID, "failed")
                 throw CloudAssetServiceError.missingLocalFile
             }

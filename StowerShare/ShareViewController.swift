@@ -1,3 +1,4 @@
+#if os(iOS)
 import Social
 import StowerData
 import UIKit
@@ -332,3 +333,4 @@ extension ShareViewController: UIGestureRecognizerDelegate {
         !containerView.bounds.contains(touch.location(in: containerView))
     }
 }
+#endif
