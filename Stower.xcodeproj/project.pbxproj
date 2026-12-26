@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5740E60C2E700000DEADBEEF /* StowerData in Frameworks */ = {isa = PBXBuildFile; productRef = 5740E60B2E700000DEADBEEF /* StowerData */; };
-		5740E60E2E700000DEADBEEF /* StowerShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5740E6012E700000DEADBEEF /* StowerShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5740E60E2E700000DEADBEEF /* StowerShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5740E6012E700000DEADBEEF /* StowerShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A57AFA010000000000000001 /* StowerData in Frameworks */ = {isa = PBXBuildFile; productRef = A57AFA010000000000000036 /* StowerData */; };
 		A57AFA010000000000000002 /* StowerData in Frameworks */ = {isa = PBXBuildFile; productRef = A57AFA010000000000000037 /* StowerData */; };
 		A57AFA010000000000000003 /* StowerSafari-iOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A57AFA010000000000000017 /* StowerSafari-iOS.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -526,7 +526,6 @@
 /* Begin PBXTargetDependency section */
 		5740E6102E700000DEADBEEF /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			platformFilter = ios;
 			target = 5740E60A2E700000DEADBEEF /* StowerShare */;
 			targetProxy = 5740E60F2E700000DEADBEEF /* PBXContainerItemProxy */;
 		};
@@ -557,10 +556,14 @@
 			baseConfigurationReferenceAnchor = 8BD71C052DEE41D800CEDD92 /* Config */;
 			baseConfigurationReferenceRelativePath = Debug.xcconfig;
 			buildSettings = {
+				"APPLICATION_EXTENSION_API_ONLY[sdk=macosx*]" = YES;
 				CODE_SIGN_ENTITLEMENTS = StowerShare/StowerShare.debug.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "StowerShare/StowerShare-macOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = 777XX46HDU;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = StowerShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
@@ -569,10 +572,20 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryanleewilliams.stower.dev.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -584,10 +597,14 @@
 			baseConfigurationReferenceAnchor = 8BD71C052DEE41D800CEDD92 /* Config */;
 			baseConfigurationReferenceRelativePath = Release.xcconfig;
 			buildSettings = {
+				"APPLICATION_EXTENSION_API_ONLY[sdk=macosx*]" = YES;
 				CODE_SIGN_ENTITLEMENTS = StowerShare/StowerShare.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "StowerShare/StowerShare-macOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
 				DEVELOPMENT_TEAM = 777XX46HDU;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = StowerShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
@@ -596,10 +613,21 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryanleewilliams.stower.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				PROVISIONING_PROFILE_SPECIFIER = "match AppStore com.ryanleewilliams.stower.share";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "match AppStore com.ryanleewilliams.stower.share";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "match AppStore com.ryanleewilliams.stower.share macos";
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
