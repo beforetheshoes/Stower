@@ -14,6 +14,7 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
     var toggleChrome: @MainActor () -> Void
     var reportProgress: @MainActor (ReaderProgressReport) -> Void = { _ in }
     var playVideo: @MainActor () -> Void = {}
+    var enlargeImage: @MainActor () -> Void = {}
     /// Whether the page's own scripts run. Stower's always do.
     var runsPageScripts = true
 
@@ -48,6 +49,8 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
                 }
             case ReaderVideoCard.playHost:
                 playVideo()
+            case ReaderImageTap.host:
+                enlargeImage()
             default:
                 break
             }
@@ -212,6 +215,7 @@ enum ReaderWebPageFactory {
         toggleChrome: @MainActor @escaping () -> Void = {},
         reportProgress: @MainActor @escaping (ReaderProgressReport) -> Void = { _ in },
         playVideo: @MainActor @escaping () -> Void = {},
+        enlargeImage: @MainActor @escaping () -> Void = {},
         runsPageScripts: Bool = true
     ) -> WebPage {
         ReaderPagePool.shared.take(
@@ -221,6 +225,7 @@ enum ReaderWebPageFactory {
                 toggleChrome: toggleChrome,
                 reportProgress: reportProgress,
                 playVideo: playVideo,
+                enlargeImage: enlargeImage,
                 runsPageScripts: runsPageScripts
             )
         )

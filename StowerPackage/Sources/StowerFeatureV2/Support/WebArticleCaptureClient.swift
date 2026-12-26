@@ -227,6 +227,7 @@ final class WebArticleCaptureSession {
         let imagesArrived = await waitForImages(maximum: .seconds(6))
         let missingImages = imagesArrived ? [] : await pendingImageSources()
         try await annotateRenderedSizes()
+        await LinkedOriginals.mark(in: webView)
         // Before hidden text is looked for, which this block then counts as.
         let isMembersOnly = try await javascriptString(MembersOnlyWall.findJavaScript) == "1"
         if isMembersOnly {

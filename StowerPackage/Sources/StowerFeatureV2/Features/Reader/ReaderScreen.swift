@@ -98,6 +98,10 @@ public struct ReaderScreen: View {
                     InlineEmbedScreen(store: embedStore)
                 }
             }
+            .readerImage(
+                $store.scope(state: \.enlargedImage, action: \.enlargedImage),
+                appearance: store.appearance
+            )
             .sheet(
                 isPresented: Binding(
                     get: { store.isContentsPresented },
@@ -549,6 +553,7 @@ public struct ReaderScreen: View {
                     onContentTap: {
                         handleContentTap()
                     },
+                    onOpenImage: { store.send(.imageTapped($0)) },
                     onScroll: { session.pageScrolled(to: $0) },
                     onUnreadable: store.renderModeOverride == nil
                         ? { store.send(.originalPageUnreadable) }

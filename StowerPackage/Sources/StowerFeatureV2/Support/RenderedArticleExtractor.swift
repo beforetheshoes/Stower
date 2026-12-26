@@ -196,7 +196,7 @@ enum RenderedArticleExtractor {
         try settleInternalLinks(article, sourceURL: sourceURL)
         try addBlockIndices(article)
 
-        let articleText = try article.text().trimmingCharacters(in: .whitespacesAndNewlines)
+        let articleText = try text(of: article)
         let hasSemanticMedia = !(try article.select("img,svg,video,audio,math,table").isEmpty())
         guard articleText.count >= 40 || hasSemanticMedia else {
             throw URLIngestionError.noExtractableContent
@@ -255,6 +255,16 @@ enum RenderedArticleExtractor {
             }
         }
         return true
+    }
+
+    /// What the article says, without the links under embedded charts.
+    private static func text(of article: Element) throws -> String {
+        var article = article
+        if try !article.select(".stower-embed-source").isEmpty(), let copy = article.copy() as? Element {
+            try copy.select(".stower-embed-source").remove()
+            article = copy
+        }
+        return try article.text().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Whether `deck` is just the start of the article. Pages without a
@@ -619,6 +629,9 @@ enum RenderedArticleExtractor {
             try iframe.replaceWith(launcher)
         }
 
+        for image in try root.select("img[\(LinkedOriginals.attribute)]").array() {
+            try image.attr("src", image.attr(LinkedOriginals.attribute))
+        }
         for element in try root.getAllElements().array() {
             for attribute in element.getAttributes()?.asList() ?? [] {
                 let name = attribute.getKey().lowercased()

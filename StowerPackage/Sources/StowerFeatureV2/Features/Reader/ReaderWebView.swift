@@ -82,6 +82,19 @@ final class ReaderWebViewSession {
         Task { await ReaderVideoCard.play(on: page) }
     }
 
+    /// Hands over the image the reader tapped, which is on the page this one
+    /// takes the place of until this one is ready.
+    func enlargeImage(_ open: @escaping @MainActor (ReaderImage) -> Void) {
+        let pages = shownPages().map(\.page)
+        Task {
+            for page in pages {
+                guard let image = await ReaderImageTap.tapped(on: page) else { continue }
+                open(image)
+                return
+            }
+        }
+    }
+
     /// Forwards a position report from the page's runtime, ignoring reports
     /// from a page that is no longer this session's.
     func reportProgress(_ report: ReaderProgressReport) {
@@ -125,6 +138,8 @@ public struct ReaderWebView: View {
     let runsPageScripts: Bool
     let onOpenInlineEmbed: ((String) -> Void)?
     let onContentTap: (() -> Void)?
+    /// Called with an image of the article that was tapped.
+    let onOpenImage: ((ReaderImage) -> Void)?
     /// Called when an original page has nothing to show for itself.
     let onUnreadable: (() -> Void)?
     /// Told how far the page is scrolled, in points from its top.
@@ -153,6 +168,7 @@ public struct ReaderWebView: View {
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
         onContentTap: (() -> Void)? = nil,
+        onOpenImage: ((ReaderImage) -> Void)? = nil,
         onScroll: ((CGFloat) -> Void)? = nil,
         onUnreadable: (() -> Void)? = nil
     ) {
@@ -174,6 +190,7 @@ public struct ReaderWebView: View {
             runsPageScripts: runsPageScripts,
             onOpenInlineEmbed: onOpenInlineEmbed,
             onContentTap: onContentTap,
+            onOpenImage: onOpenImage,
             onScroll: onScroll,
             onUnreadable: onUnreadable
         )
@@ -200,6 +217,7 @@ public struct ReaderWebView: View {
         runsPageScripts: Bool = false,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
         onContentTap: (() -> Void)? = nil,
+        onOpenImage: ((ReaderImage) -> Void)? = nil,
         onScroll: ((CGFloat) -> Void)? = nil,
         onUnreadable: (() -> Void)? = nil
     ) {
@@ -220,6 +238,7 @@ public struct ReaderWebView: View {
         self.runsPageScripts = runsPageScripts
         self.onOpenInlineEmbed = onOpenInlineEmbed
         self.onContentTap = onContentTap
+        self.onOpenImage = onOpenImage
         self.onUnreadable = onUnreadable
         self.onScroll = onScroll
     }
@@ -318,6 +337,9 @@ public struct ReaderWebView: View {
     private func finishLoading() async {
         guard let page = session.page else { return }
         let loadKey = session.loadKey
+        if !isWebViewFormat {
+            await ReaderImageTap.install(on: page)
+        }
         await ReaderWebPageFactory.installContentTapHandler(on: page)
         if usesNativeCapture && !isWebViewFormat {
             // Captured articles carry no runtime of their own.
@@ -393,6 +415,7 @@ public struct ReaderWebView: View {
         let currentAppearance = appearance
         let openEmbed = onOpenInlineEmbed ?? { _ in }
         let toggleChrome = onContentTap ?? {}
+        let openImage = onOpenImage ?? { _ in }
 
         // A captured article is shown from its archive and needs none of the
         // HTML below, so it is loaded before that HTML is built.
@@ -410,6 +433,7 @@ public struct ReaderWebView: View {
                 toggleChrome: { toggleChrome() },
                 reportProgress: { [session] report in session.reportProgress(report) },
                 playVideo: { [session] in session.playVideo() },
+                enlargeImage: { [session] in session.enlargeImage { openImage($0) } },
                 runsPageScripts: runsPageScripts
             )
         }
