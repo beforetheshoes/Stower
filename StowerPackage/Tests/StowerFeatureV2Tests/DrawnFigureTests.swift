@@ -1,6 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 import StowerData
 @testable import StowerFeature
 import SwiftSoup
@@ -34,33 +32,11 @@ struct DrawnFigureTests {
         }
 
         /// The colour at the middle of each picture, in order.
-        func colors() throws -> [String] {
+        func colors() throws -> [PictureColors.Name?] {
             try reader.select("#stower-reader-article img").array().map { image in
-                try DrawnFigureTests.color(of: #require(pictures[try image.attr("src")]))
+                try PictureColors(#require(pictures[try image.attr("src")])).at(x: 0.5, y: 0.5)
             }
         }
-    }
-
-    private static func color(of picture: Data) throws -> String {
-        let source = try #require(CGImageSourceCreateWithData(picture as CFData, nil))
-        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let context = try #require(CGContext(
-            data: &pixel,
-            width: 1,
-            height: 1,
-            bitsPerComponent: 8,
-            bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        let middle = CGPoint(x: image.width / 2, y: image.height / 2)
-        context.draw(image, in: CGRect(x: -middle.x, y: -middle.y, width: CGFloat(image.width), height: CGFloat(image.height)))
-        let names: [(String, [UInt8])] = [
-            ("red", [255, 0, 0]), ("green", [0, 128, 0]), ("blue", [0, 0, 255]), ("white", [255, 255, 255]), ("black", [0, 0, 0]),
-        ]
-        func distance(_ color: [UInt8]) -> Int { zip(color, pixel).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) } }
-        return names.min { distance($0.1) < distance($1.1) }?.0 ?? ""
     }
 
     private static func prose(_ words: [String]) -> String {
@@ -174,7 +150,7 @@ struct DrawnFigureTests {
                 """
         ))
         #expect(try saved.outline() == ["One", "Two", "picture", "Three", "Four", "picture", "Five", "Six", "picture", "Seven", "Eight"])
-        #expect(try saved.colors() == ["green", "blue", "red"])
+        #expect(try saved.colors() == [.green, .blue, .red])
         #expect(try saved.reader.select("figcaption").array().map { try $0.text() } == ["The lawn, from above."])
         #expect(saved.ingestion.processingState == .ready, "\(saved.ingestion.processingError ?? "")")
         // A picture is no wider than the page showed it, and sharp.
@@ -220,7 +196,7 @@ struct DrawnFigureTests {
                 """
         ))
         #expect(try saved.outline().filter { $0 == "picture" }.count == 1)
-        #expect(try saved.colors() == ["blue"])
+        #expect(try saved.colors() == [.blue])
     }
 
     /// Twelve small lawns in rows are one figure, not twelve pages of it.
@@ -276,7 +252,7 @@ struct DrawnFigureTests {
         ))
         let image = try #require(try saved.reader.select("img").first())
         #expect(try Int(image.attr("width")) ?? 0 >= 800)
-        #expect(try saved.colors() == ["red"])
+        #expect(try saved.colors() == [.red])
     }
 
     /// A game cannot be played in a saved article, so its instructions go.
@@ -353,7 +329,7 @@ struct DrawnFigureTests {
         #expect(try saved.outline() == (1...5).map { "Above\($0)" }
             + ["Step1", "picture", "Step2", "Step3", "picture", "Step4", "picture"]
             + (1...5).map { "Below\($0)" })
-        #expect(try saved.colors() == ["red", "blue", "green"])
+        #expect(try saved.colors() == [.red, .blue, .green])
     }
 
     // MARK: - Left alone

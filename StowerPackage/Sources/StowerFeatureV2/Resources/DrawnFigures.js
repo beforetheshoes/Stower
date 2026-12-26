@@ -12,6 +12,20 @@
   const MEDIA = 'img, picture, video, audio, iframe, object, embed, table, model-viewer';
   const NOT_ARTICLE = /(?<![a-z])(ads?|advert\w*|adslot|adunit|sponsor\w*|spinner|loader|loading|skeleton|shimmer|cookies?|consent|captcha|paywall|comments?|modal|popup|overlay|menu|newsletter|subscri\w*|terms|privacy)(?![a-z])/i;
 
+  // Charts, maps and posts from other sites, which come in a frame. A player
+  // is not one of them: a picture of it plays nothing.
+  const PLAYER = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|wistia\.(com|net)|brightcove\.net|jwplayer\.com|spotify\.com|soundcloud\.com|bandcamp\.com|podcasts\.apple\.com|music\.apple\.com|megaphone\.fm|simplecast\.com|acast\.com|libsyn\.com|buzzsprout\.com)$/i;
+  const AD_HOST = /^(ads?|adclick|adserver)\.|(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|amazon-adsystem\.com|disqus\.com)$/i;
+
+  const isEmbed = (el) => {
+    if (el.localName !== 'iframe') return false;
+    let address;
+    try { address = new URL(el.src); } catch { return false; }
+    if (!/^https?:$/.test(address.protocol) || PLAYER.test(address.hostname) || AD_HOST.test(address.hostname)) return false;
+    if (/autoplay|encrypted-media/.test(el.allow) || NOT_ARTICLE.test(address.pathname)) return false;
+    return !/^(3rd party ad content|advertisement)$/i.test((el.title || '').trim());
+  };
+
   const clean = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const textOf = (el) => clean(el instanceof HTMLElement ? el.innerText : el.textContent);
   const area = (box) => box.width * box.height;
@@ -124,6 +138,7 @@
 
   // The whole figure around something drawn, with its labels.
   const drawingAround = (seed) => {
+    if (seed.localName === 'iframe') return isDrawing(seed) ? seed : null;
     const figure = seed.closest('figure');
     if (isDrawing(figure)) return figure;
     if (!isDrawing(seed)) return null;
@@ -144,6 +159,10 @@
       }
     };
     for (const el of document.body.querySelectorAll('*')) {
+      if (isEmbed(el)) {
+        found.push(el);
+        continue;
+      }
       if (el instanceof SVGElement) {
         if (el.localName !== 'svg' || el.closest('a, button, mjx-container') || el.parentElement.closest('svg')) continue;
         const box = el.getBoundingClientRect();
@@ -196,7 +215,8 @@
   // gets to them.
   const places = () => {
     const found = [];
-    for (const el of document.body.querySelectorAll('canvas, svg, figure, div')) {
+    for (const el of document.body.querySelectorAll('canvas, svg, iframe, figure, div')) {
+      if (el.localName === 'iframe' && !isEmbed(el)) continue;
       if (found.some((place) => place.contains(el))) continue;
       const box = el.getBoundingClientRect();
       if (box.width < 100 || box.height < 60 || !isShown(el)) continue;
@@ -274,6 +294,7 @@
   let stops = [];
   let entries = [];
   let hidden = [];
+  let loading = new Set();
 
   const hide = (el) => {
     if (hidden.some((one) => one.el === el)) return;
@@ -291,6 +312,9 @@
   // that it has ended. Returns whether anything was.
   const advance = () => {
     document.dispatchEvent(new Event('stower-frame'));
+    for (const frame of document.querySelectorAll('iframe')) {
+      if (isEmbed(frame)) frame.contentWindow?.postMessage('stower-frame', '*');
+    }
     let isMoving = false;
     for (const animation of document.getAnimations()) {
       const timing = animation.effect?.getComputedTiming?.();
@@ -315,8 +339,9 @@
   };
 
   const hideWhatCovers = (target, box) => {
+    // Down to the edges, where a banner that stays in place reaches in.
     for (const across of [0.1, 0.5, 0.9]) {
-      for (const down of [0.1, 0.5, 0.9]) {
+      for (const down of [0.01, 0.1, 0.3, 0.5, 0.7, 0.9, 0.99]) {
         for (const el of document.elementsFromPoint(box.x + box.width * across, box.y + box.height * down)) {
           if (target.contains(el) || el.contains(target)) break;
           hide(el);
@@ -357,6 +382,7 @@
   };
 
   const label = (el) => {
+    if (el.localName === 'iframe') return clean(el.title || el.getAttribute('aria-label')).slice(0, 300);
     const named = el.closest('[aria-label]') === el ? el : el.querySelector('svg[aria-label], canvas[aria-label], [role=img][aria-label]');
     const text = clean(named?.getAttribute('aria-label')) || clean(el.querySelector('svg > title')?.textContent);
     return text.slice(0, 300);
@@ -369,8 +395,20 @@
 
     look: () => {
       stops = places();
+      for (const frame of stops) {
+        if (frame.localName !== 'iframe' || frame.loading !== 'lazy') continue;
+        loading.add(frame);
+        frame.addEventListener('load', () => loading.delete(frame), { once: true });
+        frame.loading = 'eager';
+      }
       return stops.length;
     },
+
+    // Whether frames that were waiting to be scrolled to are still loading.
+    isLoading: () => loading.size > 0,
+
+    // Whether any drawing is in a frame, which lays itself out in its own time.
+    hasFrames: () => entries.some(({ el }) => el.localName === 'iframe'),
 
     visit: (index) => {
       stops[index].scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -436,11 +474,35 @@
         img.setAttribute('alt', label(source));
         return img;
       };
+      // What is in a frame is often made to be used and not only looked at.
+      const source = (frame) => {
+        const link = page.createElement('a');
+        link.className = 'stower-embed-source';
+        link.setAttribute('href', frame.src);
+        link.textContent = 'Open interactive version';
+        return link;
+      };
       entries.forEach((entry, index) => {
         const drawing = page.querySelector(`[data-stower-drawing="${index}"]`);
         const own = pictures.filter((picture) => picture.drawing === index);
         if (!drawing || !own.length) return;
+        const isFrame = entry.el.localName === 'iframe';
+        const around = isFrame && own.length === 1 ? drawing.closest('figure') : null;
+        if (around) {
+          const caption = around.querySelector('figcaption') || around.appendChild(page.createElement('figcaption'));
+          if (clean(caption.textContent)) caption.append(' ');
+          caption.append(source(entry.el));
+          drawing.replaceWith(image(own[0], entry.el));
+          return;
+        }
         const figure = page.createElement('figure');
+        if (own.length === 1 && isFrame) {
+          const caption = page.createElement('figcaption');
+          caption.append(source(entry.el));
+          figure.append(image(own[0], entry.el), caption);
+          drawing.replaceWith(figure);
+          return;
+        }
         if (own.length === 1) {
           figure.append(image(own[0], entry.el));
           const caption = drawing.querySelector('figcaption');
