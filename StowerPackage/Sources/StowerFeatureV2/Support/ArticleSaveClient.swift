@@ -226,6 +226,8 @@ public struct ArticleSaveClient: Sendable {
             )
         }
 
+        let replacesCapture = try await removeCapture(of: item.id, repository: repository)
+
         // Preserve the existing non-HTML short circuits and imported/legacy
         // behaviors while new ordinary web articles use native captures.
         if result.renderFormat == .pdf, let hash = result.pdfSHA256 {
@@ -241,7 +243,26 @@ public struct ArticleSaveClient: Sendable {
                   let baseURL = URL(string: source) {
             await AssetArchiver.archiveAssets(html: result.sourceHTML, baseURL: baseURL, itemID: item.id)
         }
-        return ArticleSaveResult(item: item, state: result.processingState)
+        let savedItem = replacesCapture ? try await repository.loadItem(item.id) ?? item : item
+        return ArticleSaveResult(item: savedItem, state: result.processingState)
+    }
+
+    /// Removes the page captured for an item by an earlier save. The reader
+    /// shows a capture before anything else, so left in place it would hide
+    /// what was saved now. Returns whether there was one.
+    private static func removeCapture(of itemID: UUID, repository: StowerRepository) async throws -> Bool {
+        @Dependency(\.itemStorageClient)
+        var itemStorageClient
+        @Dependency(\.cloudAssetClient)
+        var cloudAssetClient
+        let uploaded = try? await itemStorageClient.manifest(itemID, .capture)
+        guard try await repository.removeArticleCapture(itemID) else { return false }
+        try? FileManager.default.removeItem(at: ArticleCapturePackage.captureDirectory(for: itemID))
+        try? FileManager.default.removeItem(at: CloudAssetService.pendingUploadCaptureURL(for: itemID))
+        if let uploaded {
+            try? await cloudAssetClient.delete(uploaded.recordName)
+        }
+        return true
     }
 }
 

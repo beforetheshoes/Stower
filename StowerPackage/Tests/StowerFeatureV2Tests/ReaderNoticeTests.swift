@@ -93,6 +93,27 @@ struct ReaderNoticeTests {
         await store.finish()
     }
 
+    /// The page an article was captured from is shown before its text, which
+    /// hid that the text on screen stayed the old one without a capture.
+    @Test
+    func aRefreshShowsWhatItSaved() async throws {
+        let (_, repository) = try makeRepository()
+        let item = try await repository.createItemFromIngestion(ingestion(error: warning))
+        let store = await open(item, in: repository)
+        var result = ingestion(error: nil)
+        result.document.blocks = [.paragraph([.text("What the refresh found.")])]
+        let refreshed = try #require(try await repository.updateItemFromIngestion(item.id, result))
+
+        await store.send(.switchRenderMode(.webView))
+        await store.send(.retryFinished(refreshed))
+        await store.receive(\.load)
+        await store.receive(\.loaded)
+
+        #expect(store.state.document?.blocks == result.document.blocks)
+        #expect(store.state.effectiveRenderFormat != .webView)
+        await store.finish()
+    }
+
     @Test
     func theMenuTellsWhatIsMissingAndRefreshes() async throws {
         let (_, repository) = try makeRepository()
