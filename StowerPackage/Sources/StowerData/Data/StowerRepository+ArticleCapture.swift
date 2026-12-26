@@ -121,6 +121,46 @@ extension StowerRepository {
             }
         }
     }
+
+    static func _removeArticleCapture(
+        database: any DatabaseWriter,
+        scheduleSync: @escaping @Sendable () -> Void
+    ) -> @Sendable (UUID) async throws -> Bool {
+        { itemID in
+            @Dependency(\.date.now)
+            var currentDate
+            let now = currentDate
+            // Few saves replace a capture, and finding that out should not
+            // cost a write lock on the shared database.
+            let hasCapture = try await database.read { db in
+                let captures = try SavedArticleCaptureSyncTable.where { $0.itemID.eq(itemID) }.fetchCount(db)
+                let installed = try SavedItemContentLocalTable
+                    .find(itemID)
+                    .where { $0.captureVersion > 0 }
+                    .fetchCount(db)
+                return captures + installed > 0
+            }
+            guard hasCapture else { return false }
+            try await database.write { db in
+                try SavedArticleCaptureChunkSyncTable.where { $0.itemID.eq(itemID) }.delete().execute(db)
+                try SavedArticleCaptureSyncTable.where { $0.itemID.eq(itemID) }.delete().execute(db)
+                try SavedAssetManifestSyncTable
+                    .where { $0.itemID.eq(itemID) && $0.kind.eq(CloudAssetKind.capture.rawValue) }
+                    .delete()
+                    .execute(db)
+                try SavedItemContentLocalTable
+                    .find(itemID)
+                    .update {
+                        $0.captureID = #bind(nil)
+                        $0.captureVersion = 0
+                        $0.updatedAt = now
+                    }
+                    .execute(db)
+            }
+            scheduleSync()
+            return true
+        }
+    }
 }
 
 public enum ArticleCaptureRepositoryError: Error, Equatable {

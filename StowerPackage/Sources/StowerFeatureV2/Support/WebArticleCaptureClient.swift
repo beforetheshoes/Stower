@@ -38,6 +38,19 @@ extension DependencyValues {
     }
 }
 
+/// The link led to a YouTube video, which is played rather than captured.
+struct VideoLinkError: Error, Equatable {
+    /// Where the link led.
+    var address: URL
+    var video: YouTubeURLDetector.Match
+
+    init?(_ address: URL?) {
+        guard let address, let video = YouTubeURLDetector.match(address) else { return nil }
+        self.address = address
+        self.video = video
+    }
+}
+
 /// What a capture can hand over before it is finished.
 public enum WebCaptureProgress {
     /// Called with the article's text as soon as the rendered page has it,
@@ -191,6 +204,7 @@ final class WebArticleCaptureSession {
     /// Saves the page the web view has loaded, or is still loading when
     /// `didLoad` is false.
     private func archive(sourceURL: URL, didLoad: Bool = true) async throws -> CapturedWebArticle {
+        if let link = VideoLinkError(webView.url) { throw link }
         var warnings = [String]()
         var completeness: WebCaptureCompleteness = .complete
 
@@ -236,6 +250,9 @@ final class WebArticleCaptureSession {
         }
         try await annotateHiddenContent()
 
+        // A page that is only a stop on the way may take its time to send
+        // the reader on.
+        if let link = navigator.videoLink { throw link }
         let finalURL = webView.url ?? sourceURL
         let readability = try await runMozillaReadability()
         let archiver = PageArchiver(webView: webView)
@@ -710,6 +727,10 @@ private final class CaptureNavigationDelegate: NSObject, WKNavigationDelegate {
     private var continuation: CheckedContinuation<Void, Error>?
     private var timeoutTask: Task<Void, Never>?
 
+    /// The video the page tried to go to. Links in newsletters and short
+    /// links reach one through a page of their own.
+    private(set) var videoLink: VideoLinkError?
+
     func load(timeout: Duration, action: () -> WKNavigation?) async throws {
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
@@ -763,6 +784,14 @@ private final class CaptureNavigationDelegate: NSObject, WKNavigationDelegate {
         guard let scheme = navigationAction.request.url?.scheme?.lowercased(),
               ["http", "https", "about", "data", "blob"].contains(scheme)
         else {
+            return .cancel
+        }
+        // Redirects come through here too, so the video's page is never
+        // loaded.
+        if navigationAction.targetFrame?.isMainFrame == true,
+           let link = VideoLinkError(navigationAction.request.url) {
+            videoLink = link
+            finish(.failure(link))
             return .cancel
         }
         return .allow

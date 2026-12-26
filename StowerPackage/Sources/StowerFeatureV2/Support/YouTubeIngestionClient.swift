@@ -5,11 +5,9 @@ import SwiftSoup
 
 /// Turns a recognized YouTube URL into a read-later article. Fetches oEmbed
 /// metadata (title, author, thumbnail) plus the watch page HTML, extracts the
-/// full video description, and builds a structured document consisting of a
-/// tappable thumbnail card followed by the description rendered as paragraph
-/// blocks. The thumbnail card links out to the canonical watch URL so the
-/// reader's existing navigation decider opens it externally in the YouTube
-/// app or Safari — no inline player.
+/// full video description, and builds a structured document consisting of the
+/// video, which the reader plays in place (see `ReaderVideoCard`), followed by
+/// the description rendered as paragraph blocks.
 ///
 /// The client follows the same closure-based injection pattern as
 /// `URLIngestionClient` so tests can supply fixture fetch/download closures.
@@ -45,22 +43,35 @@ public struct YouTubeIngestionClient: Sendable {
             //    meta tag, and finally to nil.
             let description = extractDescription(fromHTML: html)
 
-            // 3. Thumbnail caching. Prefer the oEmbed thumbnail; fall back to
-            //    i.ytimg.com/vi/{id}/hqdefault.jpg.
-            let remoteThumbnailURLString = metadata.thumbnailURL
+            // 3. Thumbnail caching. Prefer the large one, which not every
+            //    video has: the others are small, with black bars.
+            let fallbackThumbnail = metadata.thumbnailURL
                 ?? YouTubeURLDetector.fallbackThumbnailURL(forID: match.videoID).absoluteString
-            let posterLocalURL: String? = await cacheThumbnail(
-                videoID: match.videoID,
-                remoteURLString: remoteThumbnailURLString,
-                directory: imageStorageDirectory,
-                downloadImage: downloadImage
-            )
+            var remoteThumbnailURLString = fallbackThumbnail
+            var posterLocalURL: String?
+            for candidate in [
+                YouTubeURLDetector.largeThumbnailURL(forID: match.videoID).absoluteString,
+                fallbackThumbnail,
+            ] {
+                posterLocalURL = await cacheThumbnail(
+                    videoID: match.videoID,
+                    remoteURLString: candidate,
+                    directory: imageStorageDirectory,
+                    downloadImage: downloadImage
+                )
+                if posterLocalURL != nil {
+                    remoteThumbnailURLString = candidate
+                    break
+                }
+            }
 
-            // 4. Build the MediaDescriptor used by the reader's thumbnail card.
+            // 4. Build the MediaDescriptor used by the reader's video card.
+            //    The link says where to start, and whether it is a Short.
             let canonicalWatchURL = YouTubeURLDetector.canonicalWatchURL(forID: match.videoID).absoluteString
+            let videoURL = YouTubeURLDetector.match(originalURL) == nil ? canonicalWatchURL : originalURL.absoluteString
             let descriptor = MediaDescriptor(
                 kind: .video,
-                sourceURL: canonicalWatchURL,
+                sourceURL: videoURL,
                 localURL: nil,
                 mimeType: "video/youtube",
                 width: metadata.width,
@@ -341,22 +352,42 @@ private func extractBalancedJSONObject(from html: String, afterMarker marker: St
     return nil
 }
 
-/// Splits a YouTube description into paragraph blocks.
-///
-/// Each non-empty line in the source becomes its own paragraph. This matches
-/// how YouTube itself presents descriptions (every line break is meaningful —
-/// chapter lists, timestamps, URL manifests) and avoids the prose-collapse
-/// problem where mid-line breaks inside a single paragraph would disappear.
+/// Splits a YouTube description into paragraph blocks, one for each group of
+/// lines with a blank line between them. The lines of a group keep their
+/// breaks: a list of chapters or links has one to a line.
 private func descriptionBlocks(_ description: String?) -> [ReaderBlock] {
     guard let description else { return [] }
-    let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return [] }
-
-    return trimmed
+    let lines = description
         .split(omittingEmptySubsequences: false) { $0.isNewline }
         .map { $0.trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty }
-        .map { .paragraph([.text($0)]) }
+    return lines
+        .split(separator: "")
+        .map { group in
+            .paragraph(Array(group.map(linkedInlines).joined(separator: [.lineBreak])))
+        }
+}
+
+/// A line of a description, with the web addresses written in it as links.
+private func linkedInlines(_ line: String) -> [ReaderInline] {
+    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+        return [.text(line)]
+    }
+    var inlines = [ReaderInline]()
+    var rest = line.startIndex
+    for found in detector.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+        guard let url = found.url, ["http", "https"].contains(url.scheme?.lowercased()),
+              let range = Range(found.range, in: line)
+        else { continue }
+        if rest < range.lowerBound {
+            inlines.append(.text(String(line[rest..<range.lowerBound])))
+        }
+        inlines.append(.link(label: String(line[range]), url: url.absoluteString))
+        rest = range.upperBound
+    }
+    if rest < line.endIndex {
+        inlines.append(.text(String(line[rest...])))
+    }
+    return inlines
 }
 
 // MARK: - Thumbnail caching
