@@ -48,4 +48,21 @@ extension XCTestCase {
         if show.waitForExistence(timeout: 10) { show.tap() }
         XCTAssertTrue(app.buttons["Hide Sidebar"].firstMatch.waitForExistence(timeout: 5), "The sidebar did not open")
     }
+
+    /// Saves the page at `address`, the way a reader does by hand.
+    @MainActor
+    func addArticle(at address: String, in app: XCUIApplication) {
+        app.buttons["Add"].tap()
+        let addURL = app.buttons["Add URL…"]
+        XCTAssertTrue(addURL.waitForExistence(timeout: 5), "Add URL menu item not found")
+        addURL.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "URL field not found")
+        sleep(1)
+        field.tap()
+        // Sent with the keyboard: the sheet moves as the keyboard comes and goes,
+        // and a tap on its Add button can land beside it.
+        field.typeText(address + "\n")
+        XCTAssertTrue(app.navigationBars["Add URL"].waitForNonExistence(timeout: 10), "The address was not sent")
+    }
 }

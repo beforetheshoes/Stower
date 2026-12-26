@@ -209,7 +209,10 @@ func parseBlock(_ element: Element) throws -> ParsedBlocks {
         return ParsedBlocks(blocks: [.horizontalRule], media: [], embeds: [])
 
     case "figure":
-        let caption = nonEmpty(try? element.select("figcaption").first()?.text())
+        let captionElement = try element.select("figcaption").first()?.copy() as? Element
+        // Where to find the live version is not part of what it says.
+        try captionElement?.select(".stower-embed-source").remove()
+        let caption = nonEmpty(try? captionElement?.text())
         if let imageElement = try element.select("img").first(),
            let image = try imageDescriptor(imageElement, captionHint: caption) {
             return ParsedBlocks(blocks: [.figure(media: image)], media: [image], embeds: [])

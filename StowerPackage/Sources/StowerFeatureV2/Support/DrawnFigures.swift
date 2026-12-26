@@ -9,7 +9,8 @@ import WebKit
 /// Reader View shows an article without the page's scripts and styles. Text
 /// and photos survive that. A chart drawn on a canvas, a map made of coloured
 /// boxes, or a scene that changes as the text scrolls past it does not: it
-/// was missing, and only its labels stayed, as stray lines of text. While the
+/// was missing, and only its labels stayed, as stray lines of text. Nor does
+/// what another site draws in a frame, of which only a link stayed. While the
 /// page is still running in the capture view, each one is scrolled to as a
 /// reader would, and photographed.
 @MainActor
@@ -56,7 +57,7 @@ final class DrawnFigures {
     /// The script that lets a page draw while it is not on a screen.
     static func framesScript() -> WKUserScript? {
         script(named: "PageFrames").map {
-            WKUserScript(source: $0, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            WKUserScript(source: $0, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         }
     }
 
@@ -69,6 +70,8 @@ final class DrawnFigures {
     private var size = CGSize.zero
     /// How many drawings never stood still.
     private var restless = 0
+    /// Whether any of the drawings is in a frame.
+    private var hasFrames = false
     /// Points of the view to a point of the page, so that pictures are sharp
     /// on a Mac whose own screen is not.
     private var zoom = 1.0
@@ -94,7 +97,12 @@ final class DrawnFigures {
             await advance(for: .milliseconds(40), rounds: 1)
         }
         await advance(for: .milliseconds(200))
+        let patience = min(deadline, ContinuousClock.now.advanced(by: .seconds(5)))
+        while await call("isLoading()") as? Bool == true, ContinuousClock.now < patience {
+            await advance(for: .milliseconds(200))
+        }
         guard let steps = await call("find()") as? [Int], !steps.isEmpty else { return nil }
+        hasFrames = await call("hasFrames()") as? Bool ?? false
         let frame = webView.frame
         defer {
             webView.pageZoom = 1
@@ -131,10 +139,17 @@ final class DrawnFigures {
     /// Lays the page out in a view of `size`, in points of the page.
     private func lay(out size: CGSize) async {
         guard size != self.size || webView.pageZoom != zoom else { return }
+        let isRedrawn = size.width != self.size.width || webView.pageZoom != zoom
         self.size = size
         webView.pageZoom = zoom
         webView.frame.size = CGSize(width: size.width * zoom, height: size.height * zoom)
-        await advance(for: .milliseconds(100))
+        if hasFrames, isRedrawn {
+            // A chart in a frame draws itself again for the new width, says
+            // how tall it is now, and fits itself to the height it is given.
+            await advance(for: .milliseconds(1500), rounds: 50)
+        } else {
+            await advance(for: .milliseconds(100))
+        }
     }
 
     // MARK: - Pictures
@@ -160,7 +175,7 @@ final class DrawnFigures {
                 continue
             }
             guard let thumbnail = Thumbnail(image) else { return latest }
-            let isStill = latest?.thumbnail.matches(thumbnail) == true
+            let isStill = latest?.thumbnail.matches(thumbnail) == true && !(hasFrames && thumbnail.isBlank)
             latest = Shot(image: image, thumbnail: thumbnail, size: box.size)
             if isStill {
                 return latest
@@ -179,8 +194,14 @@ final class DrawnFigures {
             guard let box = await box(of: drawing, step: step) else { return nil }
             if box.isCutOff, size.width < Self.wide.width {
                 size = Self.wide
-            } else if box.frame.height > size.height, size.height < Self.tallest {
-                size.height = min(box.frame.height + 80, Self.tallest)
+            } else if box.frame.minY < 0 || box.frame.maxY > size.height, size.height < Self.tallest {
+                // Not always for being too tall: a page can keep room for a
+                // header that stays in place, and what it scrolls to is
+                // lower by half of that.
+                let needed = box.frame.height > size.height
+                    ? box.frame.height + 2 * max(box.frame.minY, 0)
+                    : size.height + 2 * max(-box.frame.minY, box.frame.maxY - size.height)
+                size.height = min(needed + 80, Self.tallest)
             } else {
                 return box.frame
             }

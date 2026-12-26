@@ -11,7 +11,7 @@ import WebKit
 /// images it holds are answered from memory under a private URL scheme.
 /// Nothing is fetched from the network that the archive already has.
 struct ReaderCaptureArchive: Sendable {
-    struct Resource: Sendable {
+    struct Resource: Equatable, Sendable {
         var data: Data
         var mimeType: String
     }
@@ -87,6 +87,10 @@ final class ReaderCaptureSchemeHandler: URLSchemeHandler, Sendable {
         self.resources.withLock { $0 = resources }
     }
 
+    func resource(at address: URL) -> ReaderCaptureArchive.Resource? {
+        resources.withLock { $0[address.path] }
+    }
+
     func reply(for request: URLRequest) -> AsyncThrowingStream<URLSchemeTaskResult, any Error> {
         if let url = request.url, let id = ReaderVideoPoster.videoID(from: url) {
             return AsyncThrowingStream { continuation in
@@ -97,7 +101,7 @@ final class ReaderCaptureSchemeHandler: URLSchemeHandler, Sendable {
                 continuation.onTermination = { _ in loading.cancel() }
             }
         }
-        let resource = request.url.flatMap { url in resources.withLock { $0[url.path] } }
+        let resource = request.url.flatMap(resource(at:))
         return AsyncThrowingStream { continuation in
             Self.answer(continuation, url: request.url, with: resource)
         }
