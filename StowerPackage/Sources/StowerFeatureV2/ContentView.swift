@@ -210,6 +210,10 @@ public struct AppView: View {
                         completedItemNotice(completedItem, palette: palette)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                    if let deletedItem = store.recentlyDeletedItem {
+                        deletedItemNotice(deletedItem, palette: palette)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .frame(maxWidth: 480)
                 .frame(maxWidth: .infinity)
@@ -218,6 +222,7 @@ public struct AppView: View {
                 .animation(.snappy(duration: 0.3), value: store.pendingSaveCount)
                 .animation(.snappy(duration: 0.3), value: store.library.isImportingFile)
                 .animation(.snappy(duration: 0.3), value: store.recentlyCompletedItem?.id)
+                .animation(.snappy(duration: 0.3), value: store.recentlyDeletedItem)
             }
             .onChange(of: store.reader?.itemID) { _, itemID in
                 if itemID == nil {
@@ -387,33 +392,59 @@ public struct AppView: View {
         _ item: SavedItem,
         palette: FlexokiPalette
     ) -> some View {
+        undoNotice(
+            title: "Done",
+            detail: "Still saved in Library",
+            systemImage: "checkmark.circle.fill",
+            color: palette.success,
+            accessibilityLabel: "Done. \(item.title) is still saved in Library."
+        ) { store.send(.undoCompletedItemTapped) }
+    }
+
+    private func deletedItemNotice(
+        _ item: DeletedItemNotice,
+        palette: FlexokiPalette
+    ) -> some View {
+        undoNotice(
+            title: "Deleted",
+            detail: "Moved to Recently Deleted",
+            systemImage: "trash.circle.fill",
+            color: palette.error,
+            accessibilityLabel: "Deleted. \(item.title) is in Recently Deleted."
+        ) { store.send(.undoDeletedItemTapped) }
+    }
+
+    private func undoNotice(
+        title: LocalizedStringKey,
+        detail: LocalizedStringKey,
+        systemImage: String,
+        color: Color,
+        accessibilityLabel: String,
+        onUndo: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(palette.success)
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Done")
+                Text(title)
                     .font(.callout)
                     .bold()
-                Text(String(localized: "Still saved in Library"))
+                Text(detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             .lineLimit(1)
             Spacer(minLength: 8)
-            Button("Undo") {
-                store.send(.undoCompletedItemTapped)
-            }
-            .buttonStyle(.bordered)
+            Button("Undo", action: onUndo)
+                .buttonStyle(.bordered)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Done. \(item.title) is still saved in Library.")
-        .accessibilityAction(named: "Undo") {
-            store.send(.undoCompletedItemTapped)
-        }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAction(named: "Undo", onUndo)
     }
 
     @ViewBuilder

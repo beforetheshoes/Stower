@@ -31,6 +31,8 @@ public struct AppFeature {
         var launchedAt: Date?
         public var ingestion = IngestionFeature.State()
         public var recentlyCompletedItem: SavedItem?
+        /// The article just deleted from the reader, while Undo is offered.
+        public var recentlyDeletedItem: DeletedItemNotice?
         /// The save the user asked the share extension to open, until there is
         /// an article to show for it.
         var sharedSaveToOpen: UUID?
@@ -180,6 +182,8 @@ public struct AppFeature {
         case exportOpenArticleAsEPUB
         case undoCompletedItemTapped
         case completedItemNoticeExpired(UUID)
+        case undoDeletedItemTapped
+        case deletedItemNoticeExpired(UUID)
         case openSettings
         case closeSettings
         case settingsPresentationChanged(Bool)
@@ -245,6 +249,7 @@ public struct AppFeature {
             switch action {
             case .reader(.dismiss),
                  .reader(.presented(.delegate(.done))),
+                 .reader(.presented(.organize(.delegate(.deleted)))),
                  .nextArticleButtonTapped,
                  .previousArticleButtonTapped,
                  .sharedSaveOpened,
@@ -597,13 +602,8 @@ public struct AppFeature {
                 }
 
             case .toggleSelectedItemStarred:
-                guard let item = state.reader?.item else { return .none }
-                let newValue = !item.isStarred
-                state.reader?.item?.isStarred = newValue
-                let repository = self.repository
-                return .run { _ in
-                    await reportingErrors { try await repository.setStarred(item.id, newValue) }
-                }
+                guard state.reader != nil else { return .none }
+                return .send(.reader(.presented(.organize(.starButtonTapped))))
 
             case .exportOpenArticleAsEPUB:
                 guard state.canExportOpenArticleAsEPUB, let itemID = state.reader?.item?.id else {
@@ -626,6 +626,14 @@ public struct AppFeature {
             case .completedItemNoticeExpired(let itemID):
                 guard state.recentlyCompletedItem?.id == itemID else { return .none }
                 state.recentlyCompletedItem = nil
+                return .none
+
+            case .undoDeletedItemTapped:
+                return undoDelete(state: &state)
+
+            case .deletedItemNoticeExpired(let itemID):
+                guard state.recentlyDeletedItem?.itemID == itemID else { return .none }
+                state.recentlyDeletedItem = nil
                 return .none
 
             case .openSettings:
@@ -764,6 +772,9 @@ public struct AppFeature {
                 }
                 .cancellable(id: CancelID.completedItemNotice, cancelInFlight: true)
 
+            case .reader(.presented(.organize(.delegate(.deleted)))):
+                return closeDeletedArticle(state: &state)
+
             case .reader(.dismiss):
                 state.isReaderFocused = false
                 state.library.openItemID = nil
@@ -815,6 +826,7 @@ public struct AppFeature {
         case startupMaintenance
         case restoreReader
         case completedItemNotice
+        case deletedItemNotice
         case sharedSave
     }
 }

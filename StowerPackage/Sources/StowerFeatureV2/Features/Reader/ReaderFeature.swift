@@ -31,6 +31,7 @@ public struct ReaderFeature {
         public var scrollRequest: ReaderScrollRequest?
         var speech = ReaderSpeechFeature.State()
         var ai = ReaderAIFeature.State()
+        var organize: ReaderOrganizeFeature.State
         public var isLoading = false
         public var errorMessage: String?
         /// Set while the article shown is only its text, saved ahead of the
@@ -132,6 +133,7 @@ public struct ReaderFeature {
         /// Initialize with a full SavedItem (preferred — instant header render).
         public init(item: SavedItem, appearance: ReaderAppearanceSettings = .init()) {
             self.itemID = item.id
+            self.organize = ReaderOrganizeFeature.State(itemID: item.id)
             self.item = item
             self.appearance = appearance
             self.currentBlockIndex = item.lastReadBlockIndex ?? 0
@@ -140,6 +142,7 @@ public struct ReaderFeature {
         /// Initialize with just an ID (fallback — requires DB load).
         public init(itemID: UUID, appearance: ReaderAppearanceSettings = .init()) {
             self.itemID = itemID
+            self.organize = ReaderOrganizeFeature.State(itemID: itemID)
             self.appearance = appearance
         }
     }
@@ -189,6 +192,7 @@ public struct ReaderFeature {
 
         case speech(ReaderSpeechFeature.Action)
         case ai(ReaderAIFeature.Action)
+        case organize(ReaderOrganizeFeature.Action)
 
         case fontSizeChanged(Double)
         case fontStyleChanged(ReaderFontStyle)
@@ -314,6 +318,9 @@ public struct ReaderFeature {
         }
         Scope(\.ai, action: \.ai) {
             ReaderAIFeature()
+        }
+        Scope(\.organize, action: \.organize) {
+            ReaderOrganizeFeature()
         }
         Reduce { state, action in
             switch action {
@@ -930,7 +937,15 @@ public struct ReaderFeature {
                 state.isReloadWaitingForSpeech = false
                 return loadFinishedCapture(itemID: state.itemID)
 
-            case .ai:
+            case .organize(.deleteButtonTapped):
+                // Deleting ends a save still running, which would otherwise
+                // show as a failed one while the reader closes.
+                return .cancel(id: CancelID.contentStatus)
+
+            case .organize(.failed):
+                return contentStatusEffect(itemID: state.itemID)
+
+            case .ai, .organize:
                 return .none
             }
         }

@@ -92,6 +92,7 @@ public struct ReaderScreen: View {
             // reader's chosen background (`store.appearance.backgroundColor`
             // on line 33) still shows through under it.
             .task(id: store.itemID) { store.send(.load) }
+            .readerOrganizePresentations(store.scope(\.organize, action: \.organize), palette: palette)
             .alert($store.scope(state: \.alert, action: \.alert))
             .sheet(item: $store.scope(state: \.inlineEmbedURL, action: \.inlineEmbedURL)) { embedStore in
                 NavigationStack {
@@ -365,6 +366,12 @@ public struct ReaderScreen: View {
     /// The second half of the Mac toolbar, split out because a single
     /// toolbar builder is limited in how many top-level items it can hold.
     @ToolbarContentBuilder private var readerAssistToolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) {
+            ReaderOrganizeControls(store: store.scope(\.organize, action: \.organize))
+        }
+        .visibilityPriority(.high)
+        ToolbarSpacer(.fixed, placement: .automatic)
+
         // Group 3: reading-assist tools — Listen + AI. These get the
         // Liquid Glass prominent button style so they read as the
         // reader's primary floating actions.
@@ -419,6 +426,10 @@ public struct ReaderScreen: View {
     #if os(iOS)
     @ViewBuilder private var readerMoreMenu: some View {
         Menu("More", systemImage: "ellipsis.circle") {
+            ControlGroup {
+                ReaderOrganizeControls(store: store.scope(\.organize, action: \.organize))
+            }
+
             if (store.item?.captureVersion ?? 0) > 0 || store.sourceHTML != nil {
                 switchModeButton
             }
