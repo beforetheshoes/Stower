@@ -103,6 +103,7 @@
 		5740E6032E700000DEADBEEF /* Exceptions for "StowerShare" folder in "StowerShare" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				"Info-macOS.plist",
 				Info.plist,
 			);
 			target = 5740E60A2E700000DEADBEEF /* StowerShare */;
@@ -566,6 +567,7 @@
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = StowerShare/Info.plist;
+				"INFOPLIST_FILE[sdk=macosx*]" = "StowerShare/Info-macOS.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -581,6 +583,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryanleewilliams.stower.dev.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				"REGISTER_APP_GROUPS[sdk=macosx*]" = YES;
 				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -607,6 +610,7 @@
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = StowerShare/Info.plist;
+				"INFOPLIST_FILE[sdk=macosx*]" = "StowerShare/Info-macOS.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -623,6 +627,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "match AppStore com.ryanleewilliams.stower.share";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "match AppStore com.ryanleewilliams.stower.share macos";
+				"REGISTER_APP_GROUPS[sdk=macosx*]" = YES;
 				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";

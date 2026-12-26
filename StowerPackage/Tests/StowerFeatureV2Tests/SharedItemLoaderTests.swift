@@ -232,6 +232,42 @@ struct SharedItemLoaderTests {
         }
     }
 
+    /// As Finder shares a PDF: the copy macOS makes has a name of its own.
+    @Test
+    func aDocumentIsNamedAfterTheFileItCameFrom() async throws {
+        let original = try makeFile("Test Paper.pdf", "contents")
+        let copy = try makeFile("PDF document.pdf", "contents")
+        let shared = NSItemProvider()
+        shared.registerFileRepresentation(
+            forTypeIdentifier: UTType.pdf.identifier,
+            visibility: .all
+        ) { completion in
+            completion(copy, false, nil)
+            return nil
+        }
+        shared.registerDataRepresentation(
+            forTypeIdentifier: UTType.fileURL.identifier,
+            visibility: .all
+        ) { completion in
+            completion(original.dataRepresentation, nil)
+            return nil
+        }
+        guard case .pdf(let url) = try await SharedItemLoader.load([shared]) else {
+            Issue.record("The PDF was not read as one")
+            return
+        }
+        #expect(url.lastPathComponent == "Test Paper.pdf")
+    }
+
+    /// As the Mac shares selected text.
+    @Test
+    func textWithoutAnAttachmentIsText() async throws {
+        let item = NSExtensionItem()
+        item.attributedContentText = NSAttributedString(string: "Some words")
+        let providers = SharedItemLoader.providers(in: [item])
+        #expect(try await SharedItemLoader.load(providers) == .text("Some words", titleHint: nil, mode: .auto))
+    }
+
     @Test
     func plainTextWinsOverTheSameThingAsHTML() async throws {
         let html = provider(.html, "<p>Some words</p>")

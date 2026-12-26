@@ -40,6 +40,18 @@ public enum SharedItemLoader {
         }
     }
 
+    /// The attachments of `items`, best source first.
+    ///
+    /// On the Mac a shared piece of text arrives as the item's own text, with
+    /// no attachment at all.
+    public static func providers(in items: [NSExtensionItem]) -> [NSItemProvider] {
+        let attachments = items.flatMap { $0.attachments ?? [] }
+        guard attachments.isEmpty else { return attachments }
+        return items
+            .compactMap { $0.attributedContentText?.string }
+            .map { NSItemProvider(object: $0 as NSString) }
+    }
+
     /// The best thing to save from `providers`. If that can't be read, the
     /// next best is used.
     nonisolated(nonsending) public static func load(_ providers: [NSItemProvider]) async throws -> SharedContent {
@@ -122,12 +134,15 @@ public enum SharedItemLoader {
         from provider: NSItemProvider,
         as type: UTType
     ) async throws -> SharedContent {
-        try await withCheckedThrowingContinuation { continuation in
+        // The copy macOS hands over can be called just "PDF document.pdf".
+        let isFile = provider.registeredTypeIdentifiers.contains(UTType.fileURL.identifier)
+        let name = isFile ? await name(of: provider) : nil
+        return try await withCheckedThrowingContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
                 // The file is gone once this returns, so copy it here.
                 continuation.resume(with: Result {
                     guard let url else { throw error ?? Failure.unreadable([type.identifier]) }
-                    return try document(at: url, type: type)
+                    return try document(at: url, type: type, name: name)
                 })
             }
         }
@@ -225,20 +240,20 @@ public enum SharedItemLoader {
         let fileType = type.conforms(to: .text) ? type : UTType(filenameExtension: url.pathExtension)
         guard let fileType else { throw Failure.unsupported([url.lastPathComponent]) }
         if fileType.conforms(to: .pdf) || fileType.conforms(to: .epub) {
-            return try document(at: url, type: fileType)
+            return try document(at: url, type: fileType, name: nil)
         }
         guard fileType.conforms(to: .text) else { throw Failure.unsupported([fileType.identifier]) }
         return try text(in: Data(contentsOf: url), type: fileType, name: url.lastPathComponent)
     }
 
-    private static func document(at url: URL, type: UTType) throws -> SharedContent {
+    private static func document(at url: URL, type: UTType, name: String?) throws -> SharedContent {
         let isPDF = type.conforms(to: .pdf)
         let pathExtension = isPDF ? "pdf" : "epub"
-        var name = url.lastPathComponent
-        if url.pathExtension.lowercased() != pathExtension {
-            name += ".\(pathExtension)"
+        var filename = (name ?? url.lastPathComponent).replacingOccurrences(of: "/", with: "-")
+        if !filename.lowercased().hasSuffix(".\(pathExtension)") {
+            filename += ".\(pathExtension)"
         }
-        let copy = try makeScratchDirectory().appendingPathComponent(name)
+        let copy = try makeScratchDirectory().appendingPathComponent(filename)
         try FileManager.default.copyItem(at: url, to: copy)
         return isPDF ? .pdf(copy) : .epub(copy)
     }

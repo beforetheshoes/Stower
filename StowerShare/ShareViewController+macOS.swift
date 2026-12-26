@@ -11,13 +11,13 @@ import SwiftUI
 final class ShareViewController: NSViewController {
     override func loadView() {
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
-        let model = ShareModel(providers: items.flatMap { $0.attachments ?? [] }) { [weak self] in
+        let model = ShareModel(providers: SharedItemLoader.providers(in: items)) { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil)
         }
         let hostingView = NSHostingView(rootView: ShareView(model: model))
-        hostingView.sizingOptions = .preferredContentSize
+        // The sheet keeps the size its view starts with, which would be zero.
+        hostingView.setFrameSize(hostingView.fittingSize)
         view = hostingView
-        preferredContentSize = hostingView.fittingSize
     }
 }
 
@@ -147,11 +147,13 @@ struct ShareView: View {
             Text(message)
                 .font(.headline)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(4)
+                .minimumScaleFactor(0.8)
             buttons
         }
         .padding(20)
-        .frame(width: 280)
+        // Room for the longest message, since the sheet does not grow.
+        .frame(width: 280, height: 184)
         .task { await model.save() }
         .task { await model.giveUpWhenStuck() }
     }
