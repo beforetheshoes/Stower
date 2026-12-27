@@ -81,6 +81,9 @@ struct ReaderWebViewLifecycleTests {
         )
         return Store(initialState: state) {
             ReaderFeature()
+        } withDependencies: {
+            // The reader observes how its article is starred and tagged.
+            try? $0.bootstrapStowerDatabase(enableSync: false)
         }
     }
 

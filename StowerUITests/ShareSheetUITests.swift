@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Shares pages from Safari and opens them in Stower from the share sheet.
@@ -73,13 +74,16 @@ final class ShareSheetUITests: XCTestCase {
         safari.launch()
         safari.open(URL(string: address)!)
         XCTAssertTrue(safari.webViews.firstMatch.waitForExistence(timeout: 20), "The page did not load")
-        let menu = safari.buttons["MoreMenuButton"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10), "Safari has no page menu")
-        menu.tap()
         let share = safari.buttons["ShareButton"]
-        // A page that is still settling can swallow the first tap.
-        if !share.waitForExistence(timeout: 5) { menu.tap() }
-        XCTAssertTrue(share.waitForExistence(timeout: 5), "Safari's page menu has no Share button")
+        // An iPad has Share in Safari's toolbar. An iPhone has it in the page menu.
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            let menu = safari.buttons["MoreMenuButton"]
+            XCTAssertTrue(menu.waitForExistence(timeout: 10), "Safari has no page menu")
+            menu.tap()
+            // A page that is still settling can swallow the first tap.
+            if !share.waitForExistence(timeout: 5) { menu.tap() }
+        }
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "Safari has no Share button")
         share.tap()
         // The share sheet names the app, which is "Stower Dev" in Debug.
         let stower = safari.cells.matching(
