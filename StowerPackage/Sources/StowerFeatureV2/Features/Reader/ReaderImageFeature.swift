@@ -61,6 +61,8 @@ struct ReaderImageScreen: View {
                     .webViewMagnificationGestures(.enabled)
                     .webViewBackForwardNavigationGestures(.disabled)
                     .ignoresSafeArea()
+                    // Until it is drawn, the page does not answer to touches.
+                    .accessibilityHidden(!isDrawn)
                     .accessibilityIdentifier("Enlarged Image")
             }
             Button("Close", systemImage: "xmark") { store.send(.closeButtonTapped) }
