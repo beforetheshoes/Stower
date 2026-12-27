@@ -7,19 +7,33 @@ final class ReaderOrganizeUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// By itself: Undo is offered for six seconds, and a spinner anywhere in
+    /// the list can hold a test up for longer than that after a sheet closes.
     @MainActor
-    func testStarTagAndDeleteFromTheReader() async throws {
-        let article = try LocalArticle(photo: nil)
+    func testDeleteFromTheReaderAndUndo() async throws {
+        let article = try LocalArticle(photo: Self.photo())
         let address = try await article.start()
         defer { article.stop() }
-
         let app = launchAtLibrary()
-        chooseLibraryList(in: app)
-        addArticle(at: address, in: app)
-        let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", article.title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 60), "The article was not saved")
-        row.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "The reader did not open")
+        let row = saveAndOpen(article, at: address, in: app)
+
+        openMore(in: app)
+        app.buttons["Delete"].firstMatch.tap()
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "Undo was not offered")
+        attach(app, "deleted")
+        XCTAssertFalse(row.exists, "The deleted article is still listed")
+        undo.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Undo did not bring the article back")
+    }
+
+    @MainActor
+    func testStarAndTagFromTheReader() async throws {
+        let article = try LocalArticle(photo: Self.photo())
+        let address = try await article.start()
+        defer { article.stop() }
+        let app = launchAtLibrary()
+        _ = saveAndOpen(article, at: address, in: app)
 
         openMore(in: app)
         attach(app, "menu")
@@ -45,16 +59,26 @@ final class ReaderOrganizeUITests: XCTestCase {
         XCTAssertTrue(given.waitForExistence(timeout: 5), "The new tag is not listed")
         XCTAssertTrue(given.isSelected, "The new tag was not given to the article")
         attach(app, "tagged")
-        given.tap()
-        dismissMenus(in: app)
+    }
 
-        openMore(in: app)
-        app.buttons["Delete"].firstMatch.tap()
-        let undo = app.buttons["Undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 5), "Undo was not offered")
-        attach(app, "deleted")
-        undo.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Undo did not bring the article back")
+    /// Saves the article, opens it, and returns its row in the list.
+    @MainActor
+    private func saveAndOpen(_ article: LocalArticle, at address: String, in app: XCUIApplication) -> XCUIElement {
+        chooseLibraryList(in: app)
+        addArticle(at: address, in: app)
+        let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", article.title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "The article was not saved")
+        row.tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "The reader did not open")
+        return row
+    }
+
+    @MainActor
+    private static func photo() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 640, height: 480)).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 480))
+        }
     }
 
     @MainActor
@@ -63,14 +87,6 @@ final class ReaderOrganizeUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 10), "More button not found")
         more.tap()
         XCTAssertTrue(app.buttons["Tags"].waitForExistence(timeout: 5), "The More menu did not open")
-    }
-
-    @MainActor
-    private func dismissMenus(in app: XCUIApplication) {
-        let find = app.buttons["Find in Article"]
-        guard find.exists || app.buttons["New Tag…"].exists else { return }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap()
-        _ = app.buttons["New Tag…"].waitForNonExistence(timeout: 3)
     }
 
     @MainActor
