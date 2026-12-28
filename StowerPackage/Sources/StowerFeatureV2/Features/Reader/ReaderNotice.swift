@@ -70,9 +70,9 @@ extension AlertState where Action == ReaderFeature.Action.Alert {
 /// How far the page has carried its notice out of sight.
 ///
 /// The screen keeps this for as long as it is shown. A reader pushed on an
-/// iPhone is handed a new `ReaderWebSession` whenever the screen behind it is
-/// redrawn, and the notice, which has not changed size, would not be measured
-/// again for that one.
+/// iPhone is handed a new `ReaderWebSession` whenever the screen it was opened
+/// from is redrawn, and the notice, which has not changed size, would not be
+/// measured again for that one.
 @MainActor
 @Observable
 final class ReaderNoticePlacement {
