@@ -227,7 +227,8 @@ struct RefusedAndMembersOnlyCaptureTests {
         #expect(captured.artifact.warnings == [MembersOnlyWall.partialArticleWarning])
     }
 
-    /// The page stands still while the site finds out who is reading.
+    /// The page stands still while the site finds out who is reading. Saved
+    /// before the offer is there, it could be saved while the offer arrives.
     @Test(.timeLimit(.minutes(1)))
     func anOfferThatTakesItsTimeIsWaitedFor() async throws {
         let captured = try await captureWithPictures(Self.page(
@@ -238,6 +239,8 @@ struct RefusedAndMembersOnlyCaptureTests {
         ))
 
         #expect(captured.ingestion.plainText.hasSuffix("the bridge was built to clear them."))
+        // The offer was on the page, and was known for what it is.
+        #expect(captured.ingestion.sourceHTML.contains(#"<div id="offer" data-stower-hidden="1">"#))
         #expect(pictures(in: captured).isEmpty)
         #expect(captured.artifact.warnings == [MembersOnlyWall.partialArticleWarning])
     }
