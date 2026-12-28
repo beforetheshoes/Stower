@@ -6,21 +6,24 @@ final class LocalArticle: Sendable {
     let title = "The Surveyor’s Marks \(UUID().uuidString.prefix(4))"
     /// Nobody answers for the photo when there is none.
     private let photo: Data?
+    /// How many paragraphs follow the photo.
+    private let length: Int
     private let listener: NWListener
     private let queue = DispatchQueue(label: "LocalArticle")
 
-    init(photo: Data?) throws {
+    init(photo: Data?, length: Int = 40) throws {
         self.photo = photo
+        self.length = length
         listener = try NWListener(using: .tcp, on: .any)
     }
 
     func start() async throws -> String {
         let paragraph = "<p>The surveyor cut a mark into the wall, and measured every height from it.</p>"
-        let opening = String(repeating: paragraph, count: photo == nil ? 40 : 3)
+        let opening = String(repeating: paragraph, count: photo == nil ? length : 3)
         let page = """
             <!doctype html><html><head><title>\(title)</title></head><body><article><h1>\(title)</h1>\
             \(opening)<figure><img src="/photo.png" alt="Heights by lock" width="640" height="480"></figure>\
-            \(String(repeating: paragraph, count: 40))</article></body></html>
+            \(String(repeating: paragraph, count: length))</article></body></html>
             """
         listener.newConnectionHandler = { [queue, photo] connection in
             connection.start(queue: queue)

@@ -67,12 +67,33 @@ extension AlertState where Action == ReaderFeature.Action.Alert {
     }
 }
 
+/// How far the page has carried its notice out of sight.
+///
+/// The screen keeps this for as long as it is shown. A reader pushed on an
+/// iPhone is handed a new `ReaderWebSession` whenever the screen it was opened
+/// from is redrawn, and the notice, which has not changed size, would not be
+/// measured again for that one.
+@MainActor
+@Observable
+final class ReaderNoticePlacement {
+    /// How tall the notice is, which the page leaves free above the article.
+    var height: CGFloat = 0
+    /// Kept here, and not in the screen, so that scrolling only redraws the
+    /// notice.
+    private(set) var offset: CGFloat = 0
+
+    func pageScrolled(to newOffset: CGFloat) {
+        let newOffset = min(max(0, newOffset), height)
+        if newOffset != offset { offset = newOffset }
+    }
+}
+
 /// The notice at the top of an incomplete article. It lies over space the
 /// page leaves free for it and scrolls away with the page.
 struct ReaderNoticeView: View {
     let message: String
     let appearance: ReaderAppearanceSettings
-    let session: ReaderWebSession
+    let placement: ReaderNoticePlacement
     let onDismiss: () -> Void
     let onRefresh: () -> Void
 
@@ -81,9 +102,9 @@ struct ReaderNoticeView: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
-                session.noticeHeight = newHeight
+                placement.height = newHeight
             }
-            .offset(y: -session.noticeOffset)
+            .offset(y: -placement.offset)
             // Slides out under the edge it rests against.
             .clipped()
             .allowsHitTesting(!isScrolledAway)
@@ -91,7 +112,7 @@ struct ReaderNoticeView: View {
     }
 
     private var isScrolledAway: Bool {
-        session.noticeHeight > 0 && session.noticeOffset >= session.noticeHeight
+        placement.height > 0 && placement.offset >= placement.height
     }
 
     private var card: some View {

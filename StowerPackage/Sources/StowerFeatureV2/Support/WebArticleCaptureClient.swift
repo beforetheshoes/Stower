@@ -218,6 +218,10 @@ final class WebArticleCaptureSession {
             // What matters is whether the article among them is there.
             settled = await waitForArticleQuiet(sourceURL: sourceURL, didLoad: didLoad)
         }
+        if await waitForDecision() {
+            // The rest of the article has only now been shown.
+            _ = await waitForDOMQuiet()
+        }
         if !reportedText {
             reportedText = await reportText(sourceURL: sourceURL)
         }
@@ -242,24 +246,23 @@ final class WebArticleCaptureSession {
         let missingImages = imagesArrived ? [] : await pendingImageSources()
         try await annotateRenderedSizes()
         await LinkedOriginals.mark(in: webView)
-        // Before hidden text is looked for, which this block then counts as.
-        let isMembersOnly = try await javascriptString(MembersOnlyWall.findJavaScript) == "1"
+        let isMembersOnly = try await markHiddenContent() != .nothing
         if isMembersOnly {
             completeness = .partial
             warnings.insert(MembersOnlyWall.partialArticleWarning, at: 0)
         }
-        try await annotateHiddenContent()
 
         // A page that is only a stop on the way may take its time to send
         // the reader on.
         if let link = navigator.videoLink { throw link }
         let finalURL = webView.url ?? sourceURL
         let readability = try await runMozillaReadability()
-        let archiver = PageArchiver(webView: webView)
-        let originalArchive = try await archiver.archive()
+        // Before anything else can arrive on the page that is not marked.
         guard let renderedHTML = try await javascriptString("document.documentElement.outerHTML") else {
             throw URLIngestionError.noExtractableContent
         }
+        let archiver = PageArchiver(webView: webView)
+        let originalArchive = try await archiver.archive()
         var extraction: RenderedArticleExtraction
         do {
             extraction = try RenderedArticleExtractor.extract(
@@ -352,7 +355,14 @@ final class WebArticleCaptureSession {
     private func reportText(sourceURL: URL) async -> Bool {
         guard let onText = WebCaptureProgress.onText else { return true }
         let finalURL = webView.url ?? sourceURL
-        guard let extraction = await extractRenderedArticle(finalURL: finalURL),
+        // What the site hides from the reader is not to be handed over. The
+        // page may still show other things it hides now, so nothing stays
+        // marked.
+        let finding = try? await markHiddenContent()
+        let shown = await extractRenderedArticle(finalURL: finalURL)
+        try? await javascriptVoid(MembersOnlyWall.forgetJavaScript)
+        guard let finding, finding != .undecided,
+              let extraction = shown,
               extraction.plainText.count >= ReadableTextClient.minimumTextLength,
               var result = try? await extraction.indexedResult(sourceURL: sourceURL, finalURL: finalURL),
               !result.document.blocks.isEmpty
@@ -385,16 +395,24 @@ final class WebArticleCaptureSession {
               // the placeholder is all there is. Left alone, every such image
               // carries the same placeholder address, and the reader page
               // drops all but the first as duplicates.
-              const firstCandidate = (set) => {
-                if (!set) return '';
-                const entry = set.split(',').map((part) => part.trim()).filter(Boolean).pop() || '';
-                return entry.split(' ')[0] || '';
+              //
+              // Lists name each address with its width or density, in any
+              // order. The narrowest one that fills the page will do, or
+              // else the largest. A comma can be part of an address.
+              const needed = window.innerWidth * window.devicePixelRatio;
+              const bestCandidate = (set) => {
+                const listed = [...(set || '').matchAll(/([^\\s,]\\S*[^\\s,])(?:\\s+([\\d.]+)([wx]))?\\s*(?:,|$)/g)]
+                  .map(([, address, size, unit]) => ({ address, size: Number(size) || 1, isWidth: unit === 'w' }))
+                  .sort((a, b) => a.size - b.size);
+                return listed.find((one) => one.isWidth && one.size >= needed) || listed.pop();
               };
+              const addressIn = (set) => bestCandidate(set)?.address || '';
+              const listOf = (image) => image.dataset.srcset || image.dataset.lazySrcset;
               const deferredSource = (image) => {
                 const data = image.dataset;
                 return data.src || data.lazySrc || data.original || data.lazy || data.url
                   || data.hiResSrc || data.fullSrc
-                  || firstCandidate(data.srcset || data.lazySrcset) || '';
+                  || addressIn(listOf(image)) || '';
               };
               const isPlaceholder = (image) => {
                 const current = image.currentSrc || image.getAttribute('src') || '';
@@ -403,17 +421,22 @@ final class WebArticleCaptureSession {
                 const classes = image.classList;
                 return classes.contains('lazyload') || classes.contains('lazy') || classes.contains('b-lazy');
               };
+              // The stand-in can also be a real picture, a few points wide.
+              const isStandIn = (image) => {
+                const listed = bestCandidate(listOf(image));
+                return !!listed?.isWidth && !image.srcset && listed.size > image.naturalWidth;
+              };
               for (const image of document.images) {
                 const deferred = deferredSource(image);
-                const chosen = (deferred && isPlaceholder(image))
-                  ? deferred
-                  : (image.currentSrc || image.src || deferred);
+                let chosen = image.currentSrc || image.src || deferred;
+                if (deferred && isPlaceholder(image)) chosen = deferred;
+                else if (isStandIn(image)) chosen = addressIn(listOf(image));
                 if (chosen) image.src = new URL(chosen, document.baseURI).href;
                 image.removeAttribute('srcset'); image.removeAttribute('sizes'); image.loading = 'eager';
               }
               for (const source of document.querySelectorAll('picture source,video source,audio source')) {
                 const chosen = source.src || source.dataset.src
-                  || firstCandidate(source.srcset || source.dataset.srcset);
+                  || addressIn(source.srcset || source.dataset.srcset);
                 if (chosen) source.src = new URL(chosen, document.baseURI).href;
                 source.removeAttribute('srcset');
               }
@@ -449,6 +472,38 @@ final class WebArticleCaptureSession {
               return true;
             })()
             """)
+    }
+
+    /// Marks what is on the page and is not the article's to show. Returns
+    /// whether the site keeps the article, or the rest of it, for members.
+    private func markHiddenContent() async throws -> MembersOnlyWall.Finding {
+        // Before hidden text is looked for, which this block then counts as.
+        let finding = try await findWall()
+        try await annotateHiddenContent()
+        return finding
+    }
+
+    private func findWall() async throws -> MembersOnlyWall.Finding {
+        try await javascriptString(MembersOnlyWall.findJavaScript).flatMap(MembersOnlyWall.Finding.init) ?? .nothing
+    }
+
+    /// Waits for a site that hides the rest of an article to either show it
+    /// or ask for a subscription. Returns whether it was shown.
+    ///
+    /// The site asks a server first, and the page stands still meanwhile. A
+    /// site that never decides has not shown the rest.
+    private func waitForDecision(maximum: Duration = .seconds(8)) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: maximum)
+        var hasWaited = false
+        while true {
+            let finding = try? await findWall()
+            try? await javascriptVoid(MembersOnlyWall.forgetJavaScript)
+            guard finding == .undecided else { return hasWaited && finding == .nothing }
+            guard clock.now < deadline else { return false }
+            hasWaited = true
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     /// Marks elements the page is not actually showing, so extraction can drop
