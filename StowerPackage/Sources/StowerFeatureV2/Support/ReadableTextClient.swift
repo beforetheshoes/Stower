@@ -62,6 +62,9 @@ public struct ReadableTextClient: Sendable {
 
     /// Runs the capture's own extraction over HTML that was never rendered.
     static func readableText(html: String, sourceURL: URL, finalURL: URL) async throws -> IngestionResult? {
+        let page = try SwiftSoup.parse(html)
+        // The rest of a members-only article, most likely.
+        guard try !MembersOnlyWall.hidesParagraphs(page) else { return nil }
         let extraction: RenderedArticleExtraction
         do {
             extraction = try RenderedArticleExtractor.extract(
@@ -69,7 +72,7 @@ public struct ReadableTextClient: Sendable {
                 sourceURL: finalURL,
                 // The title the capture will give it, so it does not change
                 // when the capture lands.
-                readability: MozillaReadabilityResult(title: ReadabilityTitle.title(in: try SwiftSoup.parse(html)))
+                readability: MozillaReadabilityResult(title: ReadabilityTitle.title(in: page))
             )
         } catch URLIngestionError.noExtractableContent {
             return nil
@@ -94,6 +97,14 @@ public struct ReadableTextClient: Sendable {
         var changed = false
         for image in try document.select("img").array() {
             let current = try image.attr("src")
+            // A small stand-in is one of the sizes the real picture has.
+            if !current.isEmpty, !image.hasAttr("srcset"),
+               try image.attr("data-srcset").split(whereSeparator: { $0.isWhitespace || $0 == "," }).contains(current[...]),
+               let best = bestSourceFromSrcSet(image) {
+                try image.attr("src", best)
+                changed = true
+                continue
+            }
             guard current.isEmpty || current.hasPrefix("data:") else { continue }
             // Some images are listed only by size.
             let listed = try image.attr("srcset").split(whereSeparator: \.isWhitespace).first
