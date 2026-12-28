@@ -64,6 +64,46 @@ final class ReaderNoticeUITests: XCTestCase {
         alert.buttons["Close"].tap()
     }
 
+    /// Reaching the end marks the article as done, which redraws the screen
+    /// behind the reader.
+    @MainActor
+    func testNoticeStaysAwayWhenTheArticleIsFinished() async throws {
+        let site = try LocalArticle(photo: nil, length: 6)
+        let address = try await site.start()
+        defer { site.stop() }
+
+        let app = launchAtLibrary()
+        chooseLibraryList(in: app)
+        let article = app.cells.containing(NSPredicate(format: "label CONTAINS %@", site.title)).firstMatch
+        addArticle(at: address, in: app)
+        XCTAssertTrue(article.waitForExistence(timeout: 30), "The article was not listed")
+        let incomplete = article.descendants(matching: .any)["Partial capture"].firstMatch
+        XCTAssertTrue(incomplete.waitForExistence(timeout: 90), "The article was not saved as incomplete")
+
+        article.tap()
+        let title = app.webViews.firstMatch.staticTexts[site.title].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "The article did not open")
+        let close = app.buttons["reader.notice.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        sleep(1)
+        let titleAtFirst = title.frame.minY
+
+        let undo = app.buttons["Undo"]
+        for _ in 0..<4 where !undo.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "The article was not marked as done")
+        try save(app.screenshot(), name: "notice_finished")
+        XCTAssertFalse(close.isHittable, "The notice came back over the end of the article")
+
+        for _ in 0..<4 {
+            app.swipeDown()
+        }
+        sleep(1)
+        XCTAssertTrue(close.isHittable, "The notice did not come back with the top of the article")
+        XCTAssertEqual(title.frame.minY, titleAtFirst, accuracy: 2, "The page no longer leaves room for the notice")
+    }
+
     private func save(_ screenshot: XCUIScreenshot, name: String) throws {
         try screenshot.pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/stower_\(name).png"))
     }

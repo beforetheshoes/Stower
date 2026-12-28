@@ -153,13 +153,13 @@ struct ReaderNoticeTests {
 
     @Test
     func theNoticeScrollsAwayNoFurtherThanItsHeight() {
-        let session = ReaderWebSession()
-        session.noticeHeight = 90
-        session.pageScrolled(to: -40)
-        #expect(session.noticeOffset == 0)
-        session.pageScrolled(to: 30)
-        #expect(session.noticeOffset == 30)
-        session.pageScrolled(to: 4000)
-        #expect(session.noticeOffset == 90)
+        let placement = ReaderNoticePlacement()
+        placement.height = 90
+        placement.pageScrolled(to: -40)
+        #expect(placement.offset == 0)
+        placement.pageScrolled(to: 30)
+        #expect(placement.offset == 30)
+        placement.pageScrolled(to: 4000)
+        #expect(placement.offset == 90)
     }
 }

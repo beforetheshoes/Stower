@@ -13,6 +13,7 @@ import WebKit
 public struct ReaderScreen: View {
     @Bindable var store: StoreOf<ReaderFeature>
     @Bindable private var session: ReaderWebSession
+    @State private var noticePlacement = ReaderNoticePlacement()
     @ScaledMetric(relativeTo: .body)
     private var dynamicBodySize: CGFloat = 19
     private let isReaderFocused: Bool
@@ -565,7 +566,7 @@ public struct ReaderScreen: View {
                         handleContentTap()
                     },
                     onOpenImage: { store.send(.imageTapped($0)) },
-                    onScroll: { session.pageScrolled(to: $0) },
+                    onScroll: { noticePlacement.pageScrolled(to: $0) },
                     onUnreadable: store.renderModeOverride == nil
                         ? { store.send(.originalPageUnreadable) }
                         : nil
@@ -574,7 +575,7 @@ public struct ReaderScreen: View {
                     ReaderNoticeView(
                         message: notice.message,
                         appearance: store.appearance,
-                        session: session,
+                        placement: noticePlacement,
                         onDismiss: { store.send(.noticeCloseButtonTapped) },
                         onRefresh: { store.send(.retryExtractionTapped) }
                     )
@@ -691,7 +692,7 @@ public struct ReaderScreen: View {
 
     private var pageInsets: ReaderInsets {
         var insets = readerInsets
-        if visibleNotice != nil { insets.notice = session.noticeHeight }
+        if visibleNotice != nil { insets.notice = noticePlacement.height }
         return insets
     }
 
