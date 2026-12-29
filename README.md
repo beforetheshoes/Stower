@@ -33,7 +33,7 @@ There is no separate Mac project and no SwiftData persistence stack. Both app pl
 ## Main capabilities
 
 - Three-column library navigation on Mac and regular-width iPad
-- Same-window reader focus mode that preserves the active WebKit session
+- One-tap full screen reading on iPad, and a same-window focus mode on the Mac, both keeping the active WebKit session
 - Offline HTML archives, native PDF presentation, selection, and find-in-page
 - Reader appearance controls, listening, and on-device Foundation Models summary/Q&A
 - URL and text App Intents for Siri, Shortcuts, Spotlight, and Apple Intelligence surfaces

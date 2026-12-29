@@ -83,7 +83,13 @@ public struct ReaderCommands: Commands {
             .keyboardShortcut("n", modifiers: .command)
         }
         CommandMenu("Reader") {
-            Button(store.isReaderFocused ? "Exit Reader Focus" : "Focus Reader") {
+            #if os(iOS)
+            let focusTitle = store.isReaderFocused ? "Exit Full Screen" : "Full Screen"
+            #else
+            // The window has a Full Screen command of its own on the Mac.
+            let focusTitle = store.isReaderFocused ? "Exit Reader Focus" : "Focus Reader"
+            #endif
+            Button(focusTitle) {
                 store.send(.readerFocusButtonTapped)
             }
             .keyboardShortcut("f", modifiers: [.command, .shift])
@@ -231,11 +237,11 @@ public struct AppView: View {
             }
             .alert($store.scope(state: \.sync.resetAlert, action: \.sync.resetAlert))
             #if os(iOS)
-            // Focus mode hides the columns, and only the regular-width layout
-            // has a control to leave it. A window that goes compact while
-            // focused would come back with the columns shown and focus still
-            // on, with no way out. Watched here, at the root: the split view
-            // itself is gone by the time the size class is compact.
+            // Full screen hides the columns, and only the regular-width layout
+            // has a control to leave it. A window that goes compact in full
+            // screen would come back with the columns shown and full screen
+            // still on, with no way out. Watched here, at the root: the split
+            // view itself is gone by the time the size class is compact.
             .onChange(of: horizontalSizeClass) { _, sizeClass in
                 if sizeClass == .compact, store.isReaderFocused {
                     store.send(.exitReaderFocus)
@@ -606,8 +612,15 @@ public struct AppView: View {
             if isFocused {
                 previousColumnVisibility = columnVisibility
                 columnVisibility = .detailOnly
-            } else {
+            } else if columnVisibility == .detailOnly {
                 columnVisibility = previousColumnVisibility
+            }
+        }
+        // The system's sidebar button brings the columns back by itself. Full
+        // screen has ended then too, and the columns stay as it set them.
+        .onChange(of: columnVisibility) { _, visibility in
+            if store.isReaderFocused, visibility != .detailOnly {
+                store.send(.exitReaderFocus)
             }
         }
         #endif
