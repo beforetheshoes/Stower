@@ -139,12 +139,16 @@ struct ReaderOrganizeFeatureTests {
 
     // MARK: - In the app
 
-    private func appStore(_ item: SavedItem, clock: TestClock<Duration>) -> TestStoreOf<AppFeature> {
+    private func openState(_ item: SavedItem) -> AppFeature.State {
         var state = AppFeature.State()
         state.reader = ReaderFeature.State(item: item, appearance: state.cachedAppearance)
         state.library.openItemID = item.id
         state.isReaderFocused = true
-        let store = TestStore(initialState: state) {
+        return state
+    }
+
+    private func appStore(_ item: SavedItem, clock: TestClock<Duration>) -> TestStoreOf<AppFeature> {
+        let store = TestStore(initialState: openState(item)) {
             AppFeature()
         } withDependencies: {
             $0.continuousClock = clock
@@ -170,6 +174,89 @@ struct ReaderOrganizeFeatureTests {
         await store.send(.undoDeletedItemTapped) { $0.recentlyDeletedItem = nil }
         await store.finish()
         #expect(try await repository.fetchLibrary(.all).map(\.id) == [item.id])
+    }
+
+    /// The reader can close by itself while the delete is on its way: with a
+    /// swipe back, or when something else opens.
+    @Test(arguments: [true, false])
+    func aReaderThatClosesDuringTheDeleteStillOffersUndo(isWritten: Bool) async throws {
+        let item = try await savedItem()
+        let repository = self.repository
+        let deletes = LockIsolated(0)
+        let store = Store(initialState: openState(item)) {
+            AppFeature()
+        } withDependencies: {
+            $0.continuousClock = TestClock()
+            $0.stowerRepository.deleteItem = { id in
+                let count = deletes.withValue { $0 += 1; return $0 }
+                guard count == 1 else { return try await repository.deleteItem(id) }
+                if isWritten { try await repository.deleteItem(id) }
+                deletes.setValue(10)
+                try await Task.never()
+            }
+        }
+
+        store.send(.reader(.presented(.organize(.deleteButtonTapped))))
+        try await eventually { deletes.value == 10 }
+        store.send(.reader(.dismiss))
+
+        try await eventually { store.recentlyDeletedItem?.itemID == item.id }
+        #expect(store.reader == nil)
+        #expect(try await repository.fetchLibrary(.recentlyDeleted).map(\.id) == [item.id])
+
+        await store.send(.undoDeletedItemTapped).finish()
+        #expect(store.recentlyDeletedItem == nil)
+        #expect(try await repository.fetchLibrary(.all).map(\.id) == [item.id])
+    }
+
+    @Test
+    func openingAnotherArticleDuringTheDeleteStillOffersUndo() async throws {
+        let item = try await savedItem()
+        var other = IngestionResult.sharedText("Other body")
+        other.title = "Other"
+        let next = try await repository.createItemFromIngestion(other)
+        let repository = self.repository
+        let deletes = LockIsolated(0)
+        let store = Store(initialState: openState(item)) {
+            AppFeature()
+        } withDependencies: {
+            $0.continuousClock = TestClock()
+            $0.stowerRepository.deleteItem = { id in
+                deletes.withValue { $0 += 1 }
+                if deletes.value == 1 { try await Task.never() }
+                try await repository.deleteItem(id)
+            }
+        }
+
+        store.send(.reader(.presented(.organize(.deleteButtonTapped))))
+        try await eventually { deletes.value == 1 }
+        store.send(.library(.openItem(next)))
+
+        try await eventually { store.recentlyDeletedItem?.itemID == item.id }
+        #expect(store.reader?.itemID == next.id)
+        #expect(try await repository.fetchLibrary(.recentlyDeleted).map(\.id) == [item.id])
+    }
+
+    @Test
+    func closingTheReaderAfterAFailedDeleteDeletesNothing() async throws {
+        struct Failure: LocalizedError { var errorDescription: String? { "Disk full" } }
+        let item = try await savedItem()
+        let deletes = LockIsolated(0)
+        let store = Store(initialState: openState(item)) {
+            AppFeature()
+        } withDependencies: {
+            $0.continuousClock = TestClock()
+            $0.stowerRepository.deleteItem = { _ in
+                deletes.withValue { $0 += 1 }
+                throw Failure()
+            }
+        }
+
+        store.send(.reader(.presented(.organize(.deleteButtonTapped))))
+        try await eventually { store.reader?.organize.alert != nil }
+        await store.send(.reader(.dismiss)).finish()
+        #expect(store.recentlyDeletedItem == nil)
+        #expect(deletes.value == 1)
     }
 
     @Test

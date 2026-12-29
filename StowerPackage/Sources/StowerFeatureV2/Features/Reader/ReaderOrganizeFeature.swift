@@ -15,6 +15,8 @@ public struct ReaderOrganizeFeature {
         /// Database-observed, so a change made in the list, by a menu command
         /// or on another device shows here too.
         @Fetch var organization = ItemOrganizationRequest.Value()
+        /// From the tap on Delete until the article is deleted or that fails.
+        var isDeleting = false
         /// Non-nil while the New Tag sheet is up.
         var newTag: NewTag?
         @Presents var alert: AlertState<Action.Alert>?
@@ -80,6 +82,7 @@ public struct ReaderOrganizeFeature {
                 .cancellable(id: CancelID.load, cancelInFlight: true)
 
             case .failed(let message):
+                state.isDeleting = false
                 state.alert = AlertState {
                     TextState("Couldn’t Update Article")
                 } actions: {
@@ -134,6 +137,7 @@ public struct ReaderOrganizeFeature {
                 return .none
 
             case .deleteButtonTapped:
+                state.isDeleting = true
                 return .run { send in
                     do {
                         try await repository.deleteItem(itemID)
@@ -146,7 +150,11 @@ public struct ReaderOrganizeFeature {
             case .restoreButtonTapped:
                 return write { try await repository.restoreFromTrash(itemID) }
 
-            case .alert, .delegate:
+            case .delegate(.deleted):
+                state.isDeleting = false
+                return .none
+
+            case .alert:
                 return .none
             }
         }
