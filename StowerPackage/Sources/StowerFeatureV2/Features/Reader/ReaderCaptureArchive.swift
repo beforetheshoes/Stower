@@ -68,6 +68,24 @@ struct ReaderCaptureArchive: Sendable {
         }
         return ReaderCaptureArchive(html: page, resources: referenced)
     }
+
+    /// The page with the reader's stylesheet in place of the one it was
+    /// saved with.
+    ///
+    /// It has to be there when the page loads. The saved stylesheet lets a
+    /// long address run past the edge, and an iPad shrinks a page that is
+    /// wider than the screen to fit, then keeps it small whatever the
+    /// stylesheet says afterwards.
+    func page(styledWith css: String) -> String {
+        let opening = #"<style id="stower-reader-css">"#
+        let style = "\(opening)\(css)</style>"
+        if let start = html.range(of: opening),
+           let end = html.range(of: "</style>", range: start.upperBound..<html.endIndex) {
+            return html.replacingCharacters(in: start.lowerBound..<end.upperBound, with: style)
+        }
+        guard let head = html.range(of: "</head>") else { return html }
+        return html.replacingCharacters(in: head.lowerBound..<head.lowerBound, with: style)
+    }
 }
 
 /// Answers a reader page's requests for the resources its capture saved.

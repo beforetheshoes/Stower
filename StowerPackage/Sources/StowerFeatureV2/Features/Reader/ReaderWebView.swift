@@ -455,7 +455,8 @@ public struct ReaderWebView: View {
                 // Every address in the page is already a full one, so where
                 // it is loaded matters only to a player.
                 let pageURL = ReaderVideoCard.isPresent(in: unpacked.html) ? ReaderVideoCard.pageURL : baseURL
-                await show(newPage, loading: newPage.load(html: unpacked.html, baseURL: pageURL), for: loadKey)
+                let html = readerCSS(currentAppearance).map(unpacked.page(styledWith:)) ?? unpacked.html
+                await show(newPage, loading: newPage.load(html: html, baseURL: pageURL), for: loadKey)
             } else {
                 await show(
                     newPage,

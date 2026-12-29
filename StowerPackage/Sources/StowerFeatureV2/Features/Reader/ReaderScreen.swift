@@ -198,6 +198,20 @@ public struct ReaderScreen: View {
 
     @ToolbarContentBuilder private var readerToolbarContent: some ToolbarContent {
         #if os(iOS)
+        // At the leading edge, so it stays in one place in and out of full
+        // screen and leaves the narrow reader's trailing items their room.
+        if let onToggleReaderFocus {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(
+                    isReaderFocused ? "Exit Full Screen" : "Full Screen",
+                    systemImage: isReaderFocused
+                        ? "arrow.down.right.and.arrow.up.left"
+                        : "arrow.up.left.and.arrow.down.right",
+                    action: onToggleReaderFocus
+                )
+            }
+        }
+
         ToolbarItem(placement: .confirmationAction) {
             Button("Done", systemImage: "checkmark") {
                 store.send(.doneTapped)
@@ -232,7 +246,7 @@ public struct ReaderScreen: View {
             }
         }
 
-        // A wide reader — an iPad in landscape, or in focus mode — has room
+        // A wide reader — an iPad in landscape, or in full screen — has room
         // for the tools the More menu holds. A narrow one does not: there
         // the system folds extra items into a second "…" menu beside ours.
         if horizontalSizeClass == .regular, (store.viewportWidth ?? 0) >= 760 {
@@ -252,15 +266,6 @@ public struct ReaderScreen: View {
                 Button("Article Tools", systemImage: "sparkles") {
                     store.send(.ai(.panelOpened))
                     session.isAIPanelPresented = true
-                }
-                if let onToggleReaderFocus {
-                    Button(
-                        isReaderFocused ? "Exit Focus" : "Focus Reader",
-                        systemImage: isReaderFocused
-                            ? "arrow.down.right.and.arrow.up.left"
-                            : "arrow.up.left.and.arrow.down.right",
-                        action: onToggleReaderFocus
-                    )
                 }
             }
         }
@@ -465,16 +470,6 @@ public struct ReaderScreen: View {
             Button("Article Tools", systemImage: "sparkles") {
                 store.send(.ai(.panelOpened))
                 session.isAIPanelPresented = true
-            }
-
-            if let onToggleReaderFocus {
-                Button(
-                    isReaderFocused ? "Exit Focus" : "Focus Reader",
-                    systemImage: isReaderFocused
-                        ? "arrow.down.right.and.arrow.up.left"
-                        : "arrow.up.left.and.arrow.down.right",
-                    action: onToggleReaderFocus
-                )
             }
 
             Divider()

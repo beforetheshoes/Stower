@@ -84,6 +84,15 @@ extension StowerDatabase {
                 }
                 continuation.yield(CloudSyncStatus(state: .available))
                 do {
+                    let resent = try await resendRecordsMissingFromICloud(in: database)
+                    if !resent.isEmpty {
+                        kCloudSyncLogger.info("CloudKit: sending \(resent.values.map(\.count).reduce(0, +)) records iCloud does not have")
+                    }
+                } catch {
+                    // The rest can still sync, and the next start tries again.
+                    kCloudSyncLogger.error("CloudKit resend failed: \(detailedErrorDescription(error), privacy: .public)")
+                }
+                do {
                     try await coordinator.syncNow()
                 } catch {
                     let detailed = detailedErrorDescription(error)
