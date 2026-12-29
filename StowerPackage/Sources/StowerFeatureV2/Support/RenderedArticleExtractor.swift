@@ -174,12 +174,14 @@ enum RenderedArticleExtractor {
         pageHTML: String? = nil
     ) throws -> RenderedArticleExtraction {
         let document = try SwiftSoup.parse(renderedHTML, sourceURL.absoluteString)
+        try releasePictures(in: document)
         try Task.checkCancellation()
         var metadata = try extractMetadata(document: document, sourceURL: sourceURL, readability: readability)
         let root = try selectRoot(document, readability: readability, sourceURL: sourceURL)
         let article = root.copy() as! Element
         try Task.checkCancellation()
         if root.ownerDocument() !== document {
+            try releasePictures(in: article)
             try restoreHeadings(in: article, from: document)
             try restoreFigures(in: article, from: document)
         }

@@ -255,6 +255,8 @@ final class WebArticleCaptureSession {
             warnings.insert(MembersOnlyWall.partialArticleWarning, at: 0)
         }
 
+        await SlideshowCaptions.mark(in: webView)
+
         // A page that is only a stop on the way may take its time to send
         // the reader on.
         if let link = navigator.videoLink { throw link }
@@ -460,6 +462,9 @@ final class WebArticleCaptureSession {
     /// only when the page shows it small, like an author's portrait, and it
     /// is really larger; any other is shown at its own size, up to the width
     /// of the page.
+    ///
+    /// In a button, an image shown small is its icon, and one shown large is
+    /// a picture that the button opens.
     private func annotateRenderedSizes() async throws {
         let attribute = RenderedArticleExtractor.renderedSizeAttribute
         try await javascriptVoid("""
@@ -469,8 +474,12 @@ final class WebArticleCaptureSession {
                 const box = element.getBoundingClientRect();
                 if (element.localName === 'img') {
                   if (!element.complete || !box.width || !box.height) continue;
+                  const isInButton = !!element.closest('button');
+                  if (isInButton && Math.min(box.width, box.height) > small) {
+                    element.setAttribute('\(RenderedArticleExtractor.largeAttribute)', '1');
+                  }
                   if (Math.max(box.width, box.height) > small) continue;
-                  if (element.naturalWidth <= box.width) continue;
+                  if (!isInButton && element.naturalWidth <= box.width) continue;
                 }
                 element.setAttribute('\(attribute)', `${box.width}x${box.height}`);
               }
@@ -622,6 +631,26 @@ final class WebArticleCaptureSession {
                     element.removeAttribute(name);
                   }
                 }
+                // It also drops every button and what is hidden from screen
+                // readers. A picture in one goes through as something else,
+                // for `releasePictures` to decide about.
+                const holdsPicture = (element) => element.querySelector('img') && element.textContent.trim().length <= \(RenderedArticleExtractor.longestSlideText);
+                const rename = (element, name) => {
+                  const other = (element.ownerDocument ?? document).createElement(name);
+                  for (const { name, value } of [...element.attributes]) other.setAttribute(name, value);
+                  other.append(...element.childNodes);
+                  element.replaceWith(other);
+                  return other;
+                };
+                for (const button of clone.querySelectorAll('button')) {
+                  if (holdsPicture(button)) rename(button, 'span').setAttribute('data-stower-button', '');
+                }
+                for (const element of clone.querySelectorAll('[aria-hidden="true"], [hidden]')) {
+                  if (!holdsPicture(element)) continue;
+                  element.setAttribute('data-stower-waiting', '');
+                  element.removeAttribute('aria-hidden');
+                  element.removeAttribute('hidden');
+                }
                 const result = new Readability(clone, { keepClasses: true }).parse();
                 if (!result) return null;
                 if (result.content) {
@@ -632,6 +661,13 @@ final class WebArticleCaptureSession {
                       element.setAttribute(name, element.getAttribute('data-stower-' + name));
                       element.removeAttribute('data-stower-' + name);
                     }
+                  }
+                  for (const element of holder.content.querySelectorAll('[data-stower-waiting]')) {
+                    element.setAttribute('aria-hidden', 'true');
+                    element.removeAttribute('data-stower-waiting');
+                  }
+                  for (const element of holder.content.querySelectorAll('[data-stower-button]')) {
+                    rename(element, 'button').removeAttribute('data-stower-button');
                   }
                   result.content = holder.innerHTML;
                 }
