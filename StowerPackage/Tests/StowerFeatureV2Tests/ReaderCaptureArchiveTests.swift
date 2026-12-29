@@ -194,6 +194,58 @@ struct ReaderCaptureArchiveTests {
         #expect(widths as? String == "1,1,1,1")
     }
 
+    /// An iPad shrinks a page that is wider than the screen when it loads,
+    /// and leaves it that way: one long address made a whole book tiny.
+    @MainActor
+    @Test
+    func aLongAddressDoesNotMakeThePageWiderThanTheScreen() async throws {
+        let address = "https://example.com/" + String(repeating: "a1b2c3", count: 60)
+        let data = try archive(
+            html: """
+                <!doctype html><html><head><meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <style id="stower-reader-css">body { margin: 0; }</style></head>
+                <body><main id="stower-reader-document"><article id="stower-reader-article">\
+                <p>See <a href="\(address)">\(address)</a>.</p></article></main></body></html>
+                """
+        )
+        let unpacked = try #require(ReaderCaptureArchive.unpackNow(data))
+        let css = ReaderAppearanceSettings().readerCSS(pageWidth: 0)
+
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 500, height: 800))
+        view.loadHTMLString(unpacked.page(styledWith: css), baseURL: nil)
+        let deadline = ContinuousClock.now + .seconds(20)
+        while try await view.evaluateJavaScript("document.readyState + document.links.length") as? String != "complete1",
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let widest = try await view.evaluateJavaScript(
+            "Math.max(document.body.scrollWidth, document.links[0].getBoundingClientRect().right)"
+        )
+        #expect(try #require(widest as? Double) <= 500)
+    }
+
+    @Test
+    func theReadersStyleTakesThePlaceOfTheOneSavedWithThePage() throws {
+        func styled(_ html: String) throws -> String {
+            try #require(ReaderCaptureArchive.unpackNow(try archive(html: html))).page(styledWith: "p { color: red }")
+        }
+        let style = #"<style id="stower-reader-css">p { color: red }</style>"#
+
+        #expect(
+            try styled(#"<head><style id="stower-reader-css">a > b {}</style><title>T</title></head><p>Text</p>"#)
+                == "<head>\(style)<title>T</title></head><p>Text</p>"
+        )
+        // Nothing to replace, so it goes where the page's own rules end.
+        #expect(try styled("<head><title>T</title></head><p>Text</p>") == "<head><title>T</title>\(style)</head><p>Text</p>")
+        #expect(try styled("<p>Text</p>") == "<p>Text</p>")
+        // Text about the style is not the style.
+        #expect(
+            try styled(#"<head></head><p>&lt;style id="stower-reader-css"&gt;</p>"#)
+                == #"<head>\#(style)</head><p>&lt;style id="stower-reader-css"&gt;</p>"#
+        )
+    }
+
     @Test
     func thePagesContentPolicyAllowsTheSavedResources() throws {
         let policy = "default-src 'none'; img-src https: data:; media-src https:; font-src https: data:"
