@@ -218,6 +218,7 @@ final class WebArticleCaptureSession {
             // What matters is whether the article among them is there.
             settled = await waitForArticleQuiet(sourceURL: sourceURL, didLoad: didLoad)
         }
+        try Task.checkCancellation()
         if await waitForDecision() {
             // The rest of the article has only now been shown.
             _ = await waitForDOMQuiet()
@@ -238,12 +239,14 @@ final class WebArticleCaptureSession {
             // Its charts are drawn only now that there is room for them.
             _ = await waitForDOMQuiet()
         }
+        try Task.checkCancellation()
         try await normalizeRenderedResources()
         // Normalizing switches lazy images to eager, which is the first time
         // anything below the fold starts to load. The archive holds only
         // what has arrived, so give them a chance to.
         let imagesArrived = await waitForImages(maximum: .seconds(6))
         let missingImages = imagesArrived ? [] : await pendingImageSources()
+        try Task.checkCancellation()
         try await annotateRenderedSizes()
         await LinkedOriginals.mark(in: webView)
         let isMembersOnly = try await markHiddenContent() != .nothing
@@ -265,7 +268,7 @@ final class WebArticleCaptureSession {
         let originalArchive = try await archiver.archive()
         var extraction: RenderedArticleExtraction
         do {
-            extraction = try RenderedArticleExtractor.extract(
+            extraction = try await RenderedArticleExtractor.extractInBackground(
                 renderedHTML: renderedHTML,
                 sourceURL: finalURL,
                 readability: readability
@@ -275,7 +278,7 @@ final class WebArticleCaptureSession {
         }
         var pictures = [DrawnFigures.Picture]()
         if let drawn = await drawnFigures.photograph(),
-           let illustrated = try? RenderedArticleExtractor.extract(
+           let illustrated = try? await RenderedArticleExtractor.extractInBackground(
                renderedHTML: drawn.html,
                sourceURL: finalURL,
                readability: try await runMozillaReadability(on: .drawnFigures),
@@ -290,6 +293,7 @@ final class WebArticleCaptureSession {
                 warnings.append(Self.missingDrawingsWarning)
             }
         }
+        try Task.checkCancellation()
         // Trackers and ads are images too. One that never answers is only
         // missed if it is in the article.
         if missingImages.contains(where: extraction.shows(image:)) {
@@ -325,6 +329,7 @@ final class WebArticleCaptureSession {
             completeness = .partial
             warnings.append(Self.missingImagesWarning)
         }
+        try Task.checkCancellation()
         try await javascriptVoid(RenderedArticleExtraction.dropUnusableLeadPhotoJavaScript)
         let readerArchive = try await archiver.archive(with: pictures)
         await posters
@@ -379,7 +384,7 @@ final class WebArticleCaptureSession {
         guard let readability = try? await runMozillaReadability(),
               let renderedHTML = try? await javascriptString("document.documentElement.outerHTML")
         else { return nil }
-        return try? RenderedArticleExtractor.extract(
+        return try? await RenderedArticleExtractor.extractInBackground(
             renderedHTML: renderedHTML,
             sourceURL: finalURL,
             readability: readability
@@ -502,7 +507,7 @@ final class WebArticleCaptureSession {
             guard finding == .undecided else { return hasWaited && finding == .nothing }
             guard clock.now < deadline else { return false }
             hasWaited = true
-            try? await Task.sleep(for: .milliseconds(250))
+            guard await pause(for: .milliseconds(250)) else { return false }
         }
     }
 
@@ -635,8 +640,13 @@ final class WebArticleCaptureSession {
             })()
             """
         let json = try await webView.evaluateJavaScript(script, in: nil, contentWorld: world) as? String
-        guard let json, let data = json.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(MozillaReadabilityResult.self, from: data)
+        guard let json else { return nil }
+        return await Self.readabilityResult(from: json)
+    }
+
+    @concurrent
+    private static func readabilityResult(from json: String) async -> MozillaReadabilityResult? {
+        try? JSONDecoder().decode(MozillaReadabilityResult.self, from: Data(json.utf8))
     }
 
     /// Waits until every image on the page has either loaded or failed.
@@ -650,7 +660,7 @@ final class WebArticleCaptureSession {
                 return true
             }
             guard clock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(200))
+            guard await pause(for: .milliseconds(200)) else { return false }
         }
     }
 
@@ -684,11 +694,16 @@ final class WebArticleCaptureSession {
             guard let article = await self.extractRenderedArticle(finalURL: finalURL),
                   didLoad || article.plainText.count >= ReadableTextClient.minimumTextLength
             else { return "" }
-            // Text and elements only: a site may give the same picture a new
-            // address or an element a new name at any moment.
-            let elements = article.readerHTML.count { $0 == "<" }
-            return "\(elements):\(article.plainText)"
+            return await Self.signature(of: article)
         }
+    }
+
+    /// Text and elements only: a site may give the same picture a new address
+    /// or an element a new name at any moment.
+    @concurrent
+    private static func signature(of article: RenderedArticleExtraction) async -> String {
+        let elements = article.readerHTML.utf8.count { $0 == UInt8(ascii: "<") }
+        return "\(elements):\(article.plainText)"
     }
 
     /// Waits until `signature` stays the same for three samples in a row.
@@ -718,9 +733,15 @@ final class WebArticleCaptureSession {
                 previous = signature
                 stableSamples = 0
             }
-            try? await Task.sleep(for: .milliseconds(350))
+            guard await pause(for: .milliseconds(350)) else { return false }
         }
         return false
+    }
+
+    /// Waits between two looks at the page. Returns false if the save was
+    /// cancelled, when a wait ends at once and there is no use in looking on.
+    private func pause(for duration: Duration) async -> Bool {
+        (try? await Task.sleep(for: duration)) != nil
     }
 
     private func javascriptString(_ source: String) async throws -> String? {
@@ -787,16 +808,21 @@ private final class CaptureNavigationDelegate: NSObject, WKNavigationDelegate {
     private(set) var videoLink: VideoLinkError?
 
     func load(timeout: Duration, action: () -> WKNavigation?) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            guard action() != nil else {
-                finish(.failure(CaptureNavigationError.loadRejected))
-                return
+        try Task.checkCancellation()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                guard action() != nil else {
+                    finish(.failure(CaptureNavigationError.loadRejected))
+                    return
+                }
+                timeoutTask = Task { [weak self] in
+                    try? await Task.sleep(for: timeout)
+                    self?.finish(.failure(CaptureNavigationError.timeout))
+                }
             }
-            timeoutTask = Task { [weak self] in
-                try? await Task.sleep(for: timeout)
-                self?.finish(.failure(CaptureNavigationError.timeout))
-            }
+        } onCancel: {
+            Task { await self.finish(.failure(CancellationError())) }
         }
     }
 

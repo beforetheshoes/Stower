@@ -64,7 +64,7 @@ extension RenderedArticleExtractor {
 
     /// Moves the lead photo out of a block that is about to be removed.
     static func keepLeadPhoto(of block: Element) throws {
-        for picture in try block.select("figure, picture, img").array() {
+        for picture in try block.find("figure, picture, img").array() {
             guard let image = picture.tagName() == "img" ? picture : try picture.select("img[src]").first(),
                   couldBeHero(image), try isPhoto(image), try !isPortrait(image, in: block), !isHidden(picture) else { continue }
             guard picture.tagName() != "figure" else {
@@ -72,7 +72,7 @@ extension RenderedArticleExtractor {
                 return
             }
             let figure = Element(try Tag.valueOf("figure"), block.getBaseUri())
-            let caption = try block.select("figcaption, [class*=caption]").first()?.text() ?? ""
+            let caption = try block.find("figcaption, [class*=caption]").first()?.text() ?? ""
             try block.before(figure)
             try figure.appendChild(picture)
             if !caption.isEmpty, caption.count <= 300 {
@@ -85,7 +85,7 @@ extension RenderedArticleExtractor {
     /// WordPress calls the lead photo a thumbnail, whatever its size, and a
     /// thumbnail is about to be removed.
     static func keepLargeThumbnails(_ article: Element, sourceURL: URL) throws {
-        for element in try article.select("[class*=thumbnail]").array() {
+        for element in try article.find("[class*=thumbnail]").array() {
             let images = element.tagName() == "img" ? [element] : try element.select("img").array()
             guard images.count == 1, let image = images.first, Int(try image.attr("width")) ?? 0 >= 600 else { continue }
             var link: Element? = image

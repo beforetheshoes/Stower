@@ -150,6 +150,21 @@ enum RenderedArticleExtractor {
         "[role=alert]", "[role=status]", "[role=progressbar]",
     ].joined(separator: ",")
 
+    /// Reads the article away from the main actor. The capture lives there
+    /// with its web view, and a long article takes long enough to read that
+    /// the app would stop answering, and iOS would close it.
+    @concurrent
+    static func extractInBackground(
+        renderedHTML: String,
+        sourceURL: URL,
+        readability: MozillaReadabilityResult?,
+        pageHTML: String? = nil
+    ) async throws -> RenderedArticleExtraction {
+        try extract(renderedHTML: renderedHTML, sourceURL: sourceURL, readability: readability, pageHTML: pageHTML)
+    }
+
+    /// Stops between steps once the task it runs in is cancelled.
+    ///
     /// - Parameter pageHTML: The page before pictures took the place of its
     ///   drawings, when `renderedHTML` has any.
     static func extract(
@@ -159,9 +174,11 @@ enum RenderedArticleExtractor {
         pageHTML: String? = nil
     ) throws -> RenderedArticleExtraction {
         let document = try SwiftSoup.parse(renderedHTML, sourceURL.absoluteString)
+        try Task.checkCancellation()
         var metadata = try extractMetadata(document: document, sourceURL: sourceURL, readability: readability)
         let root = try selectRoot(document, readability: readability, sourceURL: sourceURL)
         let article = root.copy() as! Element
+        try Task.checkCancellation()
         if root.ownerDocument() !== document {
             try restoreHeadings(in: article, from: document)
             try restoreFigures(in: article, from: document)
@@ -169,6 +186,7 @@ enum RenderedArticleExtractor {
         try markCaptions(in: article, from: document)
         try removeScreenReaderText(article)
         try removeSiteParts(article)
+        try Task.checkCancellation()
         let isTextFirst = readability?.content == nil
         if isTextFirst {
             try removeWhatPrecedesTitle(article, title: metadata.title)
@@ -176,7 +194,9 @@ enum RenderedArticleExtractor {
         try removePageControls(article, sourceURL: sourceURL)
         try removeMarkedAds(article)
         try removeMarkedFurniture(article)
+        try Task.checkCancellation()
         try sanitize(article, sourceURL: sourceURL)
+        try Task.checkCancellation()
         try settleVideos(article)
         try settleHeaders(article)
         metadata.title = try removeLeadingTitleHeading(article, title: metadata.title, siteName: metadata.siteName)
@@ -193,8 +213,10 @@ enum RenderedArticleExtractor {
             sourceURL: sourceURL
         )
         try settleShapes(article)
+        try Task.checkCancellation()
         try settleInternalLinks(article, sourceURL: sourceURL)
         try addBlockIndices(article)
+        try Task.checkCancellation()
 
         let articleText = try text(of: article)
         let hasSemanticMedia = !(try article.select("img,svg,video,audio,math,table").isEmpty())
@@ -213,6 +235,7 @@ enum RenderedArticleExtractor {
             published: metadata.publishedRaw,
             siteName: metadata.siteName
         )
+        try Task.checkCancellation()
         let content = try article.outerHtml()
         let readerHTML = """
             <!doctype html>
@@ -544,12 +567,12 @@ enum RenderedArticleExtractor {
             where !element.hasAncestor(matching: ["figure", "picture"]) {
                 switch element.tagName().lowercased() {
                 case "p", "h2":
-                    let isByline = try !element.select("time, [rel=author], [class*=byline], [class*=author], [class*=date]").isEmpty()
+                    let isByline = try !element.find("time, [rel=author], [class*=byline], [class*=author], [class*=date]").isEmpty()
                     if !isByline, try element.text().count >= 40 {
                         try header.before(element)
                     }
                 case "picture", "img":
-                    guard let image = try element.select("img").first(), couldBeHero(image),
+                    guard let image = try element.find("img").first(), couldBeHero(image),
                           !isLikelyAvatarImage(combined: try image.className().lowercased(), width: nil, height: nil)
                     else { continue }
                     let figure = Element(try Tag.valueOf("figure"), header.getBaseUri())
@@ -585,9 +608,9 @@ enum RenderedArticleExtractor {
     private static func score(_ element: Element) throws -> Double {
         let text = try element.text()
         guard text.count > 0 else { return -.infinity }
-        let paragraphCount = try element.select("p").count
+        let paragraphCount = try element.find("p").count
         let commaCount = text.filter { $0 == "," }.count
-        let linkText = try element.select("a").array().reduce(0) { $0 + ((try? $1.text().count) ?? 0) }
+        let linkText = try element.find("a").array().reduce(0) { $0 + ((try? $1.text().count) ?? 0) }
         let linkDensity = Double(linkText) / Double(max(text.count, 1))
         return (Double(text.count) + Double(paragraphCount * 120 + commaCount * 8)) * (1 - min(linkDensity, 0.95))
     }
@@ -603,7 +626,7 @@ enum RenderedArticleExtractor {
             try keepLeadPhoto(of: block)
         }
         try keepLargeThumbnails(root, sourceURL: sourceURL)
-        for element in try root.select(removalSelector).array() {
+        for element in try root.find(removalSelector).array() {
             if try holdsArticle(element, in: root) {
                 try element.tagName("div")
             } else {
@@ -891,7 +914,7 @@ enum RenderedArticleExtractor {
             if isNested { continue }
 
             let hasText = !(((try? element.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            let hasMedia = !((try? element.select("img,picture,video,audio,iframe").isEmpty()) ?? true)
+            let hasMedia = !((try? element.find("img,picture,video,audio,iframe").isEmpty()) ?? true)
             guard hasText || hasMedia else { continue }
 
             try element.attr("data-block-index", String(index))

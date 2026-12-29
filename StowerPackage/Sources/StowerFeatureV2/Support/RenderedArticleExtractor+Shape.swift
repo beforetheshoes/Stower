@@ -23,7 +23,7 @@ extension RenderedArticleExtractor {
         for emptied in ["li", "ul, ol, table"] {
             for element in try article.select(emptied).array()
             where try cleanText(element.text()).isEmpty
-                && element.children().select("img, video, audio, svg, li, math").isEmpty() {
+                && element.children().array().allSatisfy { try $0.find("img, video, audio, svg, li, math").isEmpty() } {
                 try element.remove()
             }
         }
@@ -37,9 +37,9 @@ extension RenderedArticleExtractor {
         where try cleanText(heading.text()).isEmpty && !heading.select("img").isEmpty() {
             try heading.tagName("figure")
         }
-        for label in try article.select("div, p").array() {
+        for label in try article.find("div, p").array() {
             let text = cleanText(try label.text())
-            guard (2...80).contains(text.count), try label.select("div, p, img").count <= 1,
+            guard (2...80).contains(text.count), try label.find("div, p, img").count <= 1,
                   try label.select("h1, h2, h3, h4, h5, h6").isEmpty() else { continue }
             let isHeading = try label.className().lowercased().split(whereSeparator: \.isWhitespace).contains {
                 $0.hasSuffix("heading") && !$0.hasSuffix("subheading")
@@ -93,8 +93,8 @@ extension RenderedArticleExtractor {
 
     /// "Prep Time:" and "10 mins" stood side by side on the page.
     private static func joinLabels(_ article: Element) throws {
-        for pair in try article.select("div").array() {
-            let children = try pair.children().array().filter { try !$0.text().isEmpty || !$0.select("img").isEmpty() }
+        for pair in try article.find("div").array() {
+            let children = try pair.children().array().filter { try !$0.text().isEmpty || !$0.find("img").isEmpty() }
             guard children.count == 2, cleanText(pair.ownText()).isEmpty,
                   children.allSatisfy({ ["div", "span", "p"].contains($0.tagName().lowercased()) && $0.children().isEmpty() })
             else { continue }
@@ -134,7 +134,7 @@ extension RenderedArticleExtractor {
 
     private static func followingBlock(_ element: Element) throws -> Element? {
         var next = try element.nextElementSibling()
-        while let block = next, try cleanText(block.text()).isEmpty, try block.select("img, video").isEmpty() {
+        while let block = next, try cleanText(block.text()).isEmpty, try block.find("img, video").isEmpty() {
             next = try block.nextElementSibling()
         }
         return next
@@ -150,11 +150,12 @@ extension RenderedArticleExtractor {
     /// footnote opened a browser.
     static func settleInternalLinks(_ article: Element, sourceURL: URL) throws {
         let page = address(sourceURL)
-        try removeStaleContents(article, page: page)
+        var parts = try ArticleParts(article)
+        try removeStaleContents(article, page: page, parts: &parts)
         for link in try article.select("a[href*=#]").array() {
             guard let url = URL(string: try link.attr("href")), let fragment = url.fragment(percentEncoded: false),
                   !fragment.isEmpty, address(url) == page,
-                  try article.getElementById(fragment) != nil else { continue }
+                  parts.contains(fragment) else { continue }
             try link.attr("href", "#" + (url.fragment ?? fragment))
             try link.removeAttr("target")
             try link.removeAttr("rel")
@@ -163,7 +164,7 @@ extension RenderedArticleExtractor {
 
     /// Takes out of a table of contents the parts that are not in the
     /// article, as long as the list leads to some that are.
-    private static func removeStaleContents(_ article: Element, page: String) throws {
+    private static func removeStaleContents(_ article: Element, page: String, parts: inout ArticleParts) throws {
         func target(_ item: Element) throws -> String? {
             let links = item.children().array().filter { $0.tagName() == "a" }
             guard links.count == 1, let link = links.first, cleanText(item.ownText()).isEmpty,
@@ -174,13 +175,13 @@ extension RenderedArticleExtractor {
         for list in try article.select("ul, ol").array()
         where !list.hasAncestor(matching: ["li"]) {
             let items = try list.select("li").array().compactMap { item in try target(item).map { (item, $0) } }
-            guard try items.contains(where: { try article.getElementById($0.1) != nil }) else { continue }
+            guard items.contains(where: { parts.contains($0.1) }) else { continue }
             for (item, fragment) in items.reversed()
-            where try article.getElementById(fragment) == nil && item.select("li").count == 1 {
+            where try !parts.contains(fragment) && item.find("li").count == 1 {
                 let parent = item.parent()
-                try item.remove()
+                try parts.remove(item)
                 if let parent, parent !== list, parent.children().isEmpty() {
-                    try parent.remove()
+                    try parts.remove(parent)
                 }
             }
         }
@@ -188,5 +189,39 @@ extension RenderedArticleExtractor {
 
     private static func address(_ url: URL) -> String {
         [url.host() ?? "", url.path(), url.query() ?? ""].joined(separator: "\n")
+    }
+}
+
+/// The parts of an article that a link can lead to.
+///
+/// SwiftSoup reads the whole article again to find an id after any change to
+/// it, even to an attribute. Changing links one by one while looking up where
+/// each leads read a long guide thousands of times over.
+private struct ArticleParts {
+    /// How many elements have each id. Compared byte for byte, as a browser
+    /// does: two strings can be equal in Swift and be written differently.
+    private var counts: [[UInt8]: Int]
+
+    init(_ article: Element) throws {
+        counts = Dictionary(try Self.ids(in: article).map { ($0, 1) }, uniquingKeysWith: +)
+    }
+
+    func contains(_ fragment: String) -> Bool {
+        let id = Array(fragment.trimmingCharacters(in: Self.space).utf8)
+        return !id.isEmpty && counts[id, default: 0] > 0
+    }
+
+    /// Takes `element` out of the article, and with it every part inside it.
+    mutating func remove(_ element: Element) throws {
+        for id in try Self.ids(in: element) {
+            counts[id, default: 0] -= 1
+        }
+        try element.remove()
+    }
+
+    private static let space = CharacterSet(charactersIn: " \t\n\u{0B}\u{0C}\r")
+
+    private static func ids(in element: Element) throws -> [[UInt8]] {
+        try element.find("[id]").array().map { Array(try $0.attr("id").utf8) }
     }
 }
