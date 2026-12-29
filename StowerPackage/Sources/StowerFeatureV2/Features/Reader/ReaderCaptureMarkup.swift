@@ -19,6 +19,7 @@ struct ReaderCaptureMarkup {
     private var viewBox = ""
     /// Where the outermost drawing being walked ends.
     private var drawingEnd = 0
+    private var line = ReaderLonePicture()
     private(set) var used = Set<String>()
 
     init(served: [String: String]) {
@@ -34,16 +35,21 @@ struct ReaderCaptureMarkup {
         position = 0
         used = []
         drawingEnd = 0
+        line = ReaderLonePicture()
 
         while position < input.count {
             guard input[position] == Self.lessThan else {
-                copy(upTo: input[position...].firstIndex(of: Self.lessThan) ?? input.count)
+                let end = input[position...].firstIndex(of: Self.lessThan) ?? input.count
+                line.passed(text: string(position, end))
+                copy(upTo: end)
                 continue
             }
             if matches("<!--") {
                 copy(through: "-->")
             } else if position + 1 < input.count, Self.isLetter(input[position + 1]) {
                 rewriteTag(allowing: scheme)
+            } else if matches("</") {
+                copyClosingTag()
             } else {
                 copy(upTo: position + 1)
             }
@@ -54,10 +60,26 @@ struct ReaderCaptureMarkup {
 
     // MARK: - Tags
 
+    /// Marks the picture that was alone on the line a tag ends, if any.
+    private mutating func passLine(tag name: String, isClosing: Bool = false) {
+        guard let place = line.passed(tag: name, isClosing: isClosing) else { return }
+        output.insert(contentsOf: Array(" \(ReaderLonePicture.attribute)".utf8), at: place)
+    }
+
+    private func nameEnd(from start: Int) -> Int {
+        input[start...].firstIndex { Self.isSpace($0) || $0 == Self.slash || $0 == Self.greaterThan } ?? input.count
+    }
+
+    private mutating func copyClosingTag() {
+        let start = position + 2
+        passLine(tag: string(start, nameEnd(from: start)).lowercased(), isClosing: true)
+        copy(through: ">")
+    }
+
     private mutating func rewriteTag(allowing scheme: String) {
-        let nameEnd = input[(position + 1)...].firstIndex { Self.isSpace($0) || $0 == Self.slash || $0 == Self.greaterThan }
-            ?? input.count
+        let nameEnd = nameEnd(from: position + 1)
         let name = string(position + 1, nameEnd).lowercased()
+        passLine(tag: name)
         copy(upTo: nameEnd)
         loadsFromNetwork = false
         hasWidth = false
@@ -75,6 +97,9 @@ struct ReaderCaptureMarkup {
         // that never answers. One that loads lazily is not waited for.
         if name == "img", loadsFromNetwork {
             output += Array(" loading=\"lazy\"".utf8)
+        }
+        if name == "img" {
+            line.passed(pictureMarkedAt: output.count)
         }
         if name == "svg", position >= drawingEnd {
             drawingEnd = closingTag(name)

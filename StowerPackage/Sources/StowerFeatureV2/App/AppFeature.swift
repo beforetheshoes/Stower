@@ -183,6 +183,7 @@ public struct AppFeature {
         case undoCompletedItemTapped
         case completedItemNoticeExpired(UUID)
         case undoDeletedItemTapped
+        case closedArticleDeleted(DeletedItemNotice)
         case deletedItemNoticeExpired(UUID)
         case openSettings
         case closeSettings
@@ -631,6 +632,9 @@ public struct AppFeature {
             case .undoDeletedItemTapped:
                 return undoDelete(state: &state)
 
+            case .closedArticleDeleted(let deleted):
+                return offerUndo(of: deleted, state: &state)
+
             case .deletedItemNoticeExpired(let itemID):
                 guard state.recentlyDeletedItem?.itemID == itemID else { return .none }
                 state.recentlyDeletedItem = nil
@@ -818,6 +822,9 @@ public struct AppFeature {
                 state.$lastOpenItemID.withLock { $0 = itemID?.uuidString ?? "" }
                 return .none
             }
+        }
+        .onChange(of: \.articleBeingDeleted) { deleted, _ in
+            Reduce { state, _ in finishDelete(deleted, state: state) }
         }
     }
 

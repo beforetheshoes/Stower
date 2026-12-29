@@ -252,6 +252,9 @@ extension ReaderAppearanceSettings {
            articles have only this. */
         figure { margin: 1.6em 0 !important; }
         figure img, figure video, figure picture { display: block; margin: 0 auto; }
+        /* Many sites put a picture in a plain div or paragraph instead.
+           `:where` leaves the rules for figures and the header in charge. */
+        :where(img[\(ReaderLonePicture.attribute)]) { display: block; margin: 0.5em auto; }
         figcaption {
           font-size: 0.85em;
           opacity: 0.72;
