@@ -42,6 +42,32 @@ final class ReaderAppearanceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Primary Accent"].disappears(within: 5), "Appearance controls stayed open after Done")
     }
 
+    /// An article can be read while the rest of it is still being saved. The
+    /// controls stay open when the saved copy replaces the first one.
+    @MainActor
+    func testAppearanceControlsStayOpenWhenTheArticleFinishesSaving() async throws {
+        let site = try LocalArticle(photo: nil)
+        let address = try await site.start()
+        defer { site.stop() }
+        let app = launchAtLibrary()
+        chooseLibraryList(in: app)
+        addArticle(at: address, in: app)
+        let article = app.cells.containing(NSPredicate(format: "label CONTAINS %@", site.title)).firstMatch
+        XCTAssertTrue(article.appears(within: 30), "The article was not listed")
+        article.tap()
+        XCTAssertTrue(app.webViews.staticTexts[site.title].firstMatch.appears(within: 20), "The article did not open")
+        // The notice comes with the saved copy, which has no photo.
+        let notice = app.buttons["reader.notice.close"]
+        XCTAssertFalse(notice.exists, "The article was already saved")
+
+        app.buttons["Appearance"].firstMatch.tap()
+        let controls = app.staticTexts["Primary Accent"]
+        XCTAssertTrue(controls.appears(within: 5), "Appearance controls did not open")
+
+        XCTAssertTrue(notice.appears(within: 90), "The article did not finish saving")
+        XCTAssertTrue(controls.exists, "Appearance controls closed by themselves")
+    }
+
     private func save(_ screenshot: XCUIScreenshot, name: String) throws {
         try screenshot.pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/stower_\(name).png"))
     }
