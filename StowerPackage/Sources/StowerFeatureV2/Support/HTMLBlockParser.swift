@@ -98,7 +98,7 @@ func parseBlock(_ element: Element) throws -> ParsedBlocks {
         var embeds = [EmbedDescriptor]()
         var mediaBlocks = [ReaderBlock]()
 
-        let mediaNodes = try element.select("img,picture,video,iframe,figure").array()
+        let mediaNodes = try element.find("img,picture,video,iframe,figure").array()
         for mediaNode in mediaNodes {
             let parsed = try parseBlock(mediaNode)
             mediaBlocks.append(contentsOf: parsed.blocks)
@@ -213,11 +213,11 @@ func parseBlock(_ element: Element) throws -> ParsedBlocks {
         // Where to find the live version is not part of what it says.
         try captionElement?.select(".stower-embed-source").remove()
         let caption = nonEmpty(try? captionElement?.text())
-        if let imageElement = try element.select("img").first(),
+        if let imageElement = try element.find("img").first(),
            let image = try imageDescriptor(imageElement, captionHint: caption) {
             return ParsedBlocks(blocks: [.figure(media: image)], media: [image], embeds: [])
         }
-        if let pictureElement = try element.select("picture").first(),
+        if let pictureElement = try element.find("picture").first(),
            let image = try pictureDescriptor(pictureElement, captionHint: caption) {
             return ParsedBlocks(blocks: [.figure(media: image)], media: [image], embeds: [])
         }
@@ -721,6 +721,19 @@ func parseFallbackDescendants(_ body: Element) throws -> ParsedBlocks {
 }
 
 extension Element {
+    /// What `select` finds, for asking an element that may itself be found.
+    ///
+    /// SwiftSoup keeps the answer to every `select` with the element asked.
+    /// One that is in its own answer is never let go, nor is what it holds.
+    func find(_ query: String) throws -> Elements {
+        try CssSelector.select(QueryParser.parse(query), self)
+    }
+
+    /// True when anything inside this element has one of `tagNames`.
+    func hasDescendant(tagged tagNames: Set<String>) -> Bool {
+        children().array().contains { tagNames.contains($0.tagName().lowercased()) || $0.hasDescendant(tagged: tagNames) }
+    }
+
     /// True when any ancestor of this element has one of `tagNames`.
     func hasAncestor(matching tagNames: [String]) -> Bool {
         var node = parent()

@@ -104,16 +104,41 @@ func nonEmpty(_ value: String?) -> String? {
 }
 
 func cleanText(_ text: String) -> String {
-    let unescaped = (try? Entities.unescape(text)) ?? text
-    return unescaped
-        .replacingOccurrences(of: "[\\t\\n\\r ]+", with: " ", options: .regularExpression)
-        .replacingOccurrences(of: "\u{00A0}", with: " ")   // non-breaking space
-        .replacingOccurrences(of: "\u{00B6}", with: "")    // pilcrow ¶
-        .replacingOccurrences(of: "\u{204B}", with: "")    // reversed pilcrow ⁋
-        .replacingOccurrences(of: "\u{2761}", with: "")    // curved stem paragraph ornament ❡
-        .replacingOccurrences(of: "\u{200B}", with: "")    // zero-width space
-        .replacingOccurrences(of: "\u{FEFF}", with: "")    // zero-width no-break space
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    var cleaned = (try? Entities.unescape(text)) ?? text
+    // Reading an article cleans every piece of it many times over, and most
+    // have nothing to replace. Looking first is far quicker than replacing.
+    if hasLooseSpaces(cleaned) {
+        cleaned = cleaned.replacingOccurrences(of: "[\\t\\n\\r ]+", with: " ", options: .regularExpression)
+    }
+    if cleaned.unicodeScalars.contains(where: { scalar in
+        !scalar.isASCII && kReplacedMarks.contains { $0.key == scalar }
+    }) {
+        for (mark, replacement) in kReplacedMarks {
+            cleaned = cleaned.replacingOccurrences(of: String(mark), with: replacement)
+        }
+    }
+    return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private let kReplacedMarks: KeyValuePairs<Unicode.Scalar, String> = [
+    "\u{00A0}": " ", // non-breaking space
+    "\u{00B6}": "", // pilcrow ¶
+    "\u{204B}": "", // reversed pilcrow ⁋
+    "\u{2761}": "", // curved stem paragraph ornament ❡
+    "\u{200B}": "", // zero-width space
+    "\u{FEFF}": "", // zero-width no-break space
+]
+
+/// Whether `text` has any space but single ones between words.
+private func hasLooseSpaces(_ text: String) -> Bool {
+    var previous: UInt8 = 0
+    for byte in text.utf8 {
+        if byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x20 && previous == 0x20 {
+            return true
+        }
+        previous = byte
+    }
+    return false
 }
 
 /// Like `cleanText`, but preserves a single leading/trailing space when the

@@ -56,7 +56,7 @@ extension RenderedArticleExtractor {
             let lengths = try children.map(paragraphLength)
             guard let main = lengths.indices.max(by: { lengths[$0] < lengths[$1] }), lengths[main] * 2 > lengths.reduce(0, +)
             else { return }
-            let holdsPage = try !children[main].select("main, article").isEmpty()
+            let holdsPage = try !children[main].find("main, article").isEmpty()
             for (index, child) in children.enumerated()
             where try index != main && (isSitePart(child) || holdsPage && child.tagName() == "aside") {
                 try child.remove()
@@ -126,12 +126,12 @@ extension RenderedArticleExtractor {
     }
 
     private static func paragraphLength(_ element: Element) throws -> Int {
-        try element.select("p, li").array().reduce(0) { $0 + (try $1.text().count) }
+        try element.find("p, li").array().reduce(0) { $0 + (try $1.text().count) }
     }
 
     private static func isSitePart(_ element: Element) throws -> Bool {
         // A sidebar can have headings as large as a title, of fewer words.
-        let headings = try element.select("h1").array()
+        let headings = try element.find("h1").array()
         guard try headings.allSatisfy({ try $0.text().split(separator: " ").count < 4 }) else { return false }
         if ["header", "footer", "nav"].contains(element.tagName()) {
             return headings.isEmpty
@@ -186,7 +186,7 @@ extension RenderedArticleExtractor {
             if unit.isPicture {
                 keeps = try index < first && isPhotoOfArticle(unit.element, facts: facts, sourceURL: sourceURL)
             } else if unit.isList || unit.tag == "table" {
-                let links = try unit.element.select("a[href]").array()
+                let links = try unit.element.find("a[href]").array()
                 // Each with a link of its own: the foot of the site.
                 let isDirectory = try facts.isTextFirst && index > last && unit.isList
                     && unit.element.select("li").array().allSatisfy { try !$0.select("a[href]").isEmpty() }
@@ -265,7 +265,7 @@ extension RenderedArticleExtractor {
             || comparableHeadingText(unit.text) == comparableHeadingText(facts.siteName ?? "-") {
             return true
         }
-        let links = try unit.element.select("a[href]").array()
+        let links = try unit.element.find("a[href]").array()
         if !links.isEmpty, try links.allSatisfy({ try $0.text().count <= 40 && leadsElsewhere($0, on: sourceURL) }) {
             // Sections and topics, on their own or with the date.
             let parts = unit.isList ? try unit.element.select("li").array() : [unit.element]
@@ -292,9 +292,9 @@ extension RenderedArticleExtractor {
     /// Removes the cards for other stories, each an article of its own or a
     /// box that leads to another page, and the heading above them.
     static func removeStoriesBelow(_ article: Element, sourceURL: URL) throws {
-        let cards = try article.select("article, [class*=card]").array().filter { card in
+        let cards = try article.find("article, [class*=card]").array().filter { card in
             guard card !== article, try card.text().count <= 600 else { return false }
-            let titles = try card.tagName() == "article" ? card.select("h1 a, h2 a, h3 a, h4 a").array() : card.select("a[href]").array()
+            let titles = try card.tagName() == "article" ? card.select("h1 a, h2 a, h3 a, h4 a").array() : card.find("a[href]").array()
             return try !titles.isEmpty && titles.allSatisfy { try leadsElsewhere($0, on: sourceURL) }
                 && (card.tagName() == "article" || card.select("figcaption, p a").isEmpty())
         }

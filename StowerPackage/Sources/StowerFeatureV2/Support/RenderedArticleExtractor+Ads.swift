@@ -28,10 +28,10 @@ extension RenderedArticleExtractor {
     /// Runs before the article is sanitised, which takes the names with it.
     static func removeMarkedAds(_ article: Element) throws {
         let length = try article.text().count
-        for element in try article.select("[class], [id]").array() where isAttached(element, to: article) {
+        for element in try article.find("[class], [id]").array() where isAttached(element, to: article) {
             guard try isNamedAsAd(element),
                   try !containsProse(element), try element.text().count <= length / 2,
-                  try element.select("figcaption").isEmpty() else { continue }
+                  try element.find("figcaption").isEmpty() else { continue }
             try element.remove()
         }
         for link in try article.select("a[href]").array() where !link.hasAncestor(matching: ["figure"]) {
@@ -89,8 +89,8 @@ extension RenderedArticleExtractor {
     static func removeLabelledAd(_ label: Element, in article: Element, sourceURL: URL) throws {
         let box = try surroundings(of: label, in: article)
         if box === label, let next = try label.nextElementSibling(),
-           try next.text().isEmpty, try next.select("figcaption").isEmpty() {
-            let links = try next.select("a[href]").array().filter { try !$0.select("img").isEmpty() }
+           try next.text().isEmpty, try next.find("figcaption").isEmpty() {
+            let links = try next.find("a[href]").array().filter { try !$0.select("img").isEmpty() }
             let site = sourceURL.host()
             if !links.isEmpty, try links.allSatisfy({ link in
                 guard let host = URL(string: try link.attr("abs:href"))?.host() else { return false }

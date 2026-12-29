@@ -32,7 +32,7 @@ func imageDescriptor(_ element: Element, captionHint: String?) throws -> MediaDe
 }
 
 func pictureDescriptor(_ element: Element, captionHint: String? = nil) throws -> MediaDescriptor? {
-    if let image = try element.select("img").first(),
+    if let image = try element.find("img").first(),
        let descriptor = try imageDescriptor(image, captionHint: captionHint) {
         return descriptor
     }

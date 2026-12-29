@@ -41,8 +41,8 @@ extension RenderedArticleExtractor {
     private static let unitTags: Set<String> = [
         "ul", "ol", "dl", "table", "pre", "blockquote", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "p", "math",
     ]
-    private static let blockSelector =
-        "p,div,section,article,aside,header,main,ul,ol,dl,table,pre,blockquote,figure,h1,h2,h3,h4,h5,h6,img,video,audio"
+    private static let blockTags = unitTags.subtracting(["math"])
+        .union(["div", "section", "article", "aside", "header", "main", "img", "video", "audio"])
 
     /// Everything that needs the sanitised article, in an order that
     /// matters: a promotion must be gone before what is left can be told to
@@ -61,7 +61,7 @@ extension RenderedArticleExtractor {
         if facts.isTextFirst {
             // The title of a section whose script has yet to fill it in.
             for unit in try units(in: article).reversed() {
-                guard unit.isHeading, try unit.element.parent()?.children().select("p").isEmpty() == true else { break }
+                guard unit.isHeading, try unit.element.parent()?.children().array().contains { try !$0.find("p").isEmpty() } == false else { break }
                 try unit.element.remove()
             }
         }
@@ -74,18 +74,22 @@ extension RenderedArticleExtractor {
         for child in root.children().array() {
             let tag = child.tagName().lowercased()
             let ownText = child.ownText().contains { !$0.isWhitespace }
-            let blocks = try child.select(blockSelector).array().contains { $0 !== child }
+            let blocks = child.hasDescendant(tagged: blockTags)
             if !unitTags.contains(tag), blocks, !ownText {
                 result += try units(in: child)
                 continue
             }
-            // Some sites hyphenate every word themselves.
-            let text = cleanText(try child.text()).replacingOccurrences(of: "\u{AD}", with: "")
+            var text = cleanText(try child.text())
+            // Some sites hyphenate every word themselves. Looked for first,
+            // as replacing takes longer than all the rest of this.
+            if text.unicodeScalars.contains("\u{AD}") {
+                text = text.replacingOccurrences(of: "\u{AD}", with: "")
+            }
             let isMedia = ["img", "video", "audio", "picture", "svg"].contains(tag)
-            guard try !text.isEmpty || isMedia || !child.select("img, video, audio, svg").isEmpty() else { continue }
+            guard try !text.isEmpty || isMedia || !child.find("img, video, audio, svg").isEmpty() else { continue }
             let linked = tag == "a" || child.hasAncestor(matching: ["a"])
                 ? text.count
-                : try child.select("a").array().reduce(0) { $0 + cleanText(try $1.text()).count }
+                : try child.find("a").array().reduce(0) { $0 + cleanText(try $1.text()).count }
             result.append(Unit(
                 element: child,
                 tag: tag,
@@ -112,8 +116,8 @@ extension RenderedArticleExtractor {
         var result = element
         while let parent = result.parent(), parent !== article,
               try !containsProse(parent, besides: element),
-              try parent.select("figure, figcaption, table, pre, blockquote").isEmpty(),
-              try parent.select("img").count <= 2 || !(try element.select("img").isEmpty()) {
+              try parent.find("figure, figcaption, table, pre, blockquote").isEmpty(),
+              try parent.select("img").count <= 2 || !(try element.find("img").isEmpty()) {
             result = parent
         }
         return result
@@ -172,7 +176,7 @@ extension RenderedArticleExtractor {
             }
         }
         let length = try article.text().count
-        for element in try article.select("[class]").array() where isAttached(element, to: article) {
+        for element in try article.find("[class]").array() where isAttached(element, to: article) {
             let names = try element.className().lowercased()
             let tokens = names.split(whereSeparator: \.isWhitespace)
             if tokens.contains(where: { $0 == "jwplayer" || $0 == "video-js" || $0.hasPrefix("jw-") }) {
@@ -367,7 +371,7 @@ extension RenderedArticleExtractor {
 
     private static func isLinks(_ element: Element) throws -> Bool {
         let text = cleanText(try element.text())
-        let linked = try element.select("a").array().reduce(0) { $0 + cleanText(try $1.text()).count }
+        let linked = try element.find("a").array().reduce(0) { $0 + cleanText(try $1.text()).count }
         return !text.isEmpty && Double(linked) >= Double(text.count) * 0.9
     }
 
@@ -376,7 +380,7 @@ extension RenderedArticleExtractor {
     /// Cards for other stories set between the paragraphs: a small picture
     /// and a link to another page of the same site.
     static func removeStoryCards(_ article: Element, sourceURL: URL) throws {
-        for card in try article.select("div, aside, section").array() where isAttached(card, to: article) {
+        for card in try article.find("div, aside, section").array() where isAttached(card, to: article) {
             let names = try card.className().lowercased()
             let marked = ["internallink", "recirc", "read-more", "readmore", "teaser", "promo"].contains(where: names.contains)
             let small = try card.select("img").array().contains { image in
@@ -474,7 +478,7 @@ extension RenderedArticleExtractor {
                 }
                 if isSmall { try unit.element.remove() }
             } else if !unit.isList, unit.text.count <= 160, !unit.element.hasAncestor(matching: ["li"]) {
-                let links = try unit.element.select("a[href]").array()
+                let links = try unit.element.find("a[href]").array()
                 let isTopics = try links.count >= 3 && unlinkedLetters(unit.element) == 0
                     && links.allSatisfy { try $0.text().count <= 40 && leadsElsewhere($0, on: sourceURL) }
                 let isSectionName = try unit.linkShare >= 0.9 && unit.tag != "p" && unit.text.count <= 40

@@ -76,10 +76,10 @@ extension RenderedArticleExtractor {
         }
         guard !texts.isEmpty else { return }
         let captions = Set(texts)
-        for element in try article.select("p, div, span, b").array()
+        for element in try article.find("p, div, span, b").array()
         where !element.hasAncestor(matching: ["figcaption"]) {
             guard captions.contains(normalizedText(try element.text())),
-                  try element.select("img, video, picture, p, div").count <= (["p", "div"].contains(element.tagName()) ? 1 : 0),
+                  try element.find("img, video, picture, p, div").count <= (["p", "div"].contains(element.tagName()) ? 1 : 0),
                   try followsMedia(element)
             else { continue }
             if element.hasAncestor(matching: ["figure"]) {
@@ -118,7 +118,7 @@ extension RenderedArticleExtractor {
     private static func introduces(_ heading: Element, _ block: Element) throws -> Bool {
         let length = try heading.text().count + asideLength
         var container = heading.parent()
-        while let node = container, try node.text().count <= length, try node.select("img").isEmpty() {
+        while let node = container, try node.text().count <= length, try node.find("img").isEmpty() {
             container = node.parent()
         }
         var ancestor = block.parent()
