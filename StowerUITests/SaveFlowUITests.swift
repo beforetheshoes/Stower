@@ -14,28 +14,28 @@ final class SaveFlowUITests: XCTestCase {
         let app = launchAtLibrary()
 
         let add = app.buttons["Add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add menu not found")
+        XCTAssertTrue(add.appears(within: 10), "Add menu not found")
         add.tap()
 
         let addURL = app.buttons["Add URL…"]
-        XCTAssertTrue(addURL.waitForExistence(timeout: 5), "Add URL menu item not found")
+        XCTAssertTrue(addURL.appears(within: 5), "Add URL menu item not found")
         addURL.tap()
 
         // Focus is requested on appear; the simulator with a hardware
         // keyboard does not report it reliably, so tap to be safe.
         let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "URL field not found")
+        XCTAssertTrue(field.appears(within: 5), "URL field not found")
         sleep(1)
         field.tap()
         field.typeText("https://www.oneusefulthing.org/p/15-times-to-use-ai-and-5-not-to")
         try save(app.screenshot(), name: "save_field_focused")
 
         let confirm = app.navigationBars["Add URL"].buttons["Add"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Sheet Add button not found")
+        XCTAssertTrue(confirm.appears(within: 3), "Sheet Add button not found")
         confirm.tap()
 
         // The sheet must be gone well before any network fetch could finish.
-        let sheetGone = field.waitForNonExistence(timeout: 3)
+        let sheetGone = field.disappears(within: 3)
         XCTAssertTrue(sheetGone, "Add URL sheet stayed open after Add")
         try save(app.screenshot(), name: "save_queued")
 
@@ -47,7 +47,7 @@ final class SaveFlowUITests: XCTestCase {
         let article = app.cells.containing(
             NSPredicate(format: "label CONTAINS[c] %@", "15 Times to use AI")
         ).firstMatch
-        let listed = pending.waitForExistence(timeout: 3) || article.exists
+        let listed = pending.appears(within: 3) || article.exists
         XCTAssertTrue(listed, "Save was not listed while it was being fetched")
         try save(app.screenshot(), name: "save_pending_row")
 
@@ -55,16 +55,16 @@ final class SaveFlowUITests: XCTestCase {
         // the page has been captured for offline use.
         // A copy from an earlier run is already in the list, and moves to the
         // top when this save lands; until then a tap would chase that row.
-        XCTAssertTrue(pending.waitForNonExistence(timeout: 20), "The save was still waiting for its text")
-        XCTAssertTrue(article.waitForExistence(timeout: 20), "The article could not be opened soon after saving")
+        XCTAssertTrue(pending.disappears(within: 20), "The save was still waiting for its text")
+        XCTAssertTrue(article.appears(within: 20), "The article could not be opened soon after saving")
         let secondsToReadable = Date().timeIntervalSince(queuedAt)
         print("Article listed \(String(format: "%.1f", secondsToReadable))s after it was queued")
         try save(app.screenshot(), name: "save_row_arrived")
 
         article.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "The saved article did not open")
+        XCTAssertTrue(app.webViews.firstMatch.appears(within: 20), "The saved article did not open")
         let body = app.webViews.firstMatch.staticTexts.firstMatch
-        XCTAssertTrue(body.waitForExistence(timeout: 20), "The saved article opened with nothing to read")
+        XCTAssertTrue(body.appears(within: 20), "The saved article opened with nothing to read")
         try save(app.screenshot(), name: "save_article_readable")
     }
 
@@ -78,14 +78,14 @@ final class SaveFlowUITests: XCTestCase {
         for _ in 0..<3 {
             article.tap()
             let title = app.webViews.firstMatch.staticTexts["Selvage"].firstMatch
-            XCTAssertTrue(title.waitForExistence(timeout: 20), "The article opened without its title")
+            XCTAssertTrue(title.appears(within: 20), "The article opened without its title")
             sleep(1)
             let bar = app.navigationBars["Selvage"]
             XCTAssertGreaterThanOrEqual(title.frame.minY, bar.frame.maxY)
             // An iPad shows the library beside the article, with no way back.
             if UIDevice.current.userInterfaceIdiom == .pad { return }
             bar.buttons.firstMatch.tap()
-            XCTAssertTrue(article.waitForExistence(timeout: 5), "The library did not come back")
+            XCTAssertTrue(article.appears(within: 5), "The library did not come back")
         }
     }
 
@@ -97,10 +97,12 @@ final class SaveFlowUITests: XCTestCase {
         try saveSelvage(in: app).tap()
         let page = app.webViews.firstMatch
         let title = page.staticTexts["Selvage"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 20), "The article opened without its title")
+        XCTAssertTrue(title.appears(within: 20), "The article opened without its title")
         let footnote = page.links.matching(NSPredicate(format: "label MATCHES %@", "\\[?1\\]?")).firstMatch
-        XCTAssertTrue(footnote.waitForExistence(timeout: 10), "The article has no footnote")
-        for _ in 0..<8 where !footnote.isHittable {
+        XCTAssertTrue(footnote.appears(within: 10), "The article has no footnote")
+        // Well clear of the notices the app shows at the bottom of the screen.
+        let middle = app.windows.firstMatch.frame.midY
+        for _ in 0..<8 where !footnote.isHittable || footnote.frame.midY > middle {
             page.swipeUp(velocity: .slow)
         }
         let before = footnote.frame.minY
@@ -116,7 +118,7 @@ final class SaveFlowUITests: XCTestCase {
         app.buttons["Add"].tap()
         app.buttons["Add URL…"].tap()
         let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "URL field not found")
+        XCTAssertTrue(field.appears(within: 5), "URL field not found")
         sleep(1)
         field.tap()
         field.typeText("https://en.wikipedia.org/wiki/Selvage")
@@ -124,10 +126,10 @@ final class SaveFlowUITests: XCTestCase {
 
         // The placeholder row names the address, and is not the article.
         let pending = app.descendants(matching: .any)["pendingSaveRow"].firstMatch
-        _ = pending.waitForExistence(timeout: 3)
-        XCTAssertTrue(pending.waitForNonExistence(timeout: 40), "The save was still waiting for its text")
+        _ = pending.appears(within: 3)
+        XCTAssertTrue(pending.disappears(within: 40), "The save was still waiting for its text")
         let article = app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", "Selvage")).firstMatch
-        XCTAssertTrue(article.waitForExistence(timeout: 40), "The article was not saved")
+        XCTAssertTrue(article.appears(within: 40), "The article was not saved")
         return article
     }
 

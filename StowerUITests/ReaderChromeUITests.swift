@@ -8,16 +8,14 @@ final class ReaderChromeUITests: XCTestCase {
     }
 
     @MainActor
-    func testChromeToggleKeepsPageStill() throws {
+    func testChromeToggleKeepsPageStill() async throws {
         let app = launchAtLibrary()
         chooseLibraryList(in: app)
 
-        let firstRow = app.cells.firstMatch
-        XCTAssertTrue(firstRow.waitForExistence(timeout: 5), "No library rows")
-        firstRow.tap()
+        try await firstArticle(in: app).tap()
 
         let webView = app.webViews.firstMatch
-        XCTAssertTrue(webView.waitForExistence(timeout: 20), "Reader web view not found")
+        XCTAssertTrue(webView.appears(within: 20), "Reader web view not found")
         sleep(2)
         try save(app.screenshot(), name: "chrome_visible")
 

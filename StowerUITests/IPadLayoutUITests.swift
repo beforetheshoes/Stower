@@ -9,43 +9,45 @@ final class IPadLayoutUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
     }
 
-    override func tearDown() async throws {
-        await MainActor.run { XCUIDevice.shared.orientation = .portrait }
+    // Not `async`: after a failed tap, XCTest runs this while the test still
+    // holds the main actor, and waiting for that actor would never end.
+    override func tearDownWithError() throws {
+        MainActor.assumeIsolated { XCUIDevice.shared.orientation = .portrait }
     }
 
     @MainActor
-    func testTheFullScreenButtonHidesBothSidebarsInLandscape() throws {
-        try checkFullScreen(in: .landscapeLeft, name: "landscape")
+    func testTheFullScreenButtonHidesBothSidebarsInLandscape() async throws {
+        try await checkFullScreen(in: .landscapeLeft, name: "landscape")
     }
 
     @MainActor
-    func testTheFullScreenButtonHidesBothSidebarsInPortrait() throws {
-        try checkFullScreen(in: .portrait, name: "portrait")
+    func testTheFullScreenButtonHidesBothSidebarsInPortrait() async throws {
+        try await checkFullScreen(in: .portrait, name: "portrait")
     }
 
     /// The system's own sidebar button also leaves full screen. The article's
     /// button has to follow, or its next tap would do nothing.
     @MainActor
-    func testOpeningTheSidebarLeavesFullScreen() throws {
-        let app = try openArticle(in: .landscapeLeft)
+    func testOpeningTheSidebarLeavesFullScreen() async throws {
+        let app = try await openArticle(in: .landscapeLeft)
         app.buttons["Full Screen"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Exit Full Screen"].firstMatch.waitForExistence(timeout: 5), "Full screen did not start")
+        XCTAssertTrue(app.buttons["Exit Full Screen"].firstMatch.appears(within: 5), "Full screen did not start")
 
         let sidebar = app.buttons["Show Sidebar"].firstMatch
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "No sidebar button in full screen")
+        XCTAssertTrue(sidebar.appears(within: 5), "No sidebar button in full screen")
         sidebar.tap()
 
         let fullScreen = app.buttons["Full Screen"].firstMatch
-        XCTAssertTrue(fullScreen.waitForExistence(timeout: 5), "The button still offers to leave full screen")
+        XCTAssertTrue(fullScreen.appears(within: 5), "The button still offers to leave full screen")
         try save(app.screenshot(), name: "ipad_full_screen_left_by_sidebar")
         fullScreen.tap()
-        XCTAssertTrue(app.buttons["Exit Full Screen"].firstMatch.waitForExistence(timeout: 5), "Full screen did not start again")
+        XCTAssertTrue(app.buttons["Exit Full Screen"].firstMatch.appears(within: 5), "Full screen did not start again")
         XCTAssertTrue(fillsTheWindow(app), "The article does not fill the window the second time")
     }
 
     @MainActor
-    private func checkFullScreen(in orientation: UIDeviceOrientation, name: String) throws {
-        let app = try openArticle(in: orientation)
+    private func checkFullScreen(in orientation: UIDeviceOrientation, name: String) async throws {
+        let app = try await openArticle(in: orientation)
         try save(app.screenshot(), name: "ipad_reader_\(name)")
 
         // Upright, the reader beside the library is narrow: its other tools
@@ -56,42 +58,42 @@ final class IPadLayoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["More"].firstMatch.isHittable, "More menu not found")
         XCTAssertFalse(fillsTheWindow(app), "The article already fills the window")
         let fullScreen = app.buttons["Full Screen"].firstMatch
-        XCTAssertTrue(fullScreen.waitForExistence(timeout: 5), "No Full Screen button on the article")
+        XCTAssertTrue(fullScreen.appears(within: 5), "No Full Screen button on the article")
         XCTAssertTrue(fullScreen.isHittable, "The Full Screen button cannot be tapped")
         fullScreen.tap()
 
         let exit = app.buttons["Exit Full Screen"].firstMatch
-        XCTAssertTrue(exit.waitForExistence(timeout: 5), "No way back from full screen")
+        XCTAssertTrue(exit.appears(within: 5), "No way back from full screen")
         XCTAssertTrue(fillsTheWindow(app), "The article does not fill the window")
         try save(app.screenshot(), name: "ipad_reader_\(name)_full_screen")
         XCTAssertFalse(app.cells.firstMatch.isHittable, "The library column is still showing in full screen")
         for tool in ["Find", "Listen", "Article Tools"] {
-            XCTAssertTrue(app.buttons[tool].firstMatch.waitForExistence(timeout: 5), "\(tool) is not in the wide reader toolbar")
+            XCTAssertTrue(app.buttons[tool].firstMatch.appears(within: 5), "\(tool) is not in the wide reader toolbar")
         }
 
         XCTAssertTrue(exit.isHittable, "The Exit Full Screen button cannot be tapped")
         exit.tap()
-        XCTAssertTrue(app.buttons["Full Screen"].firstMatch.waitForExistence(timeout: 5), "Full screen did not end")
-        XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 5), "The library column did not come back")
+        XCTAssertTrue(app.buttons["Full Screen"].firstMatch.appears(within: 5), "Full screen did not end")
+        XCTAssertTrue(app.cells.firstMatch.appears(within: 5), "The library column did not come back")
         XCTAssertTrue(app.cells.firstMatch.isHittable, "The library column did not come back")
         try save(app.screenshot(), name: "ipad_reader_\(name)_after")
     }
 
     /// Opens the first article, saving one if the library is empty.
     @MainActor
-    private func openArticle(in orientation: UIDeviceOrientation) throws -> XCUIApplication {
+    private func openArticle(in orientation: UIDeviceOrientation) async throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch()
+        // Turned first: turning an app that is running also opens or closes
+        // its sidebar, a moment later.
         XCUIDevice.shared.orientation = orientation
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.appears(within: 10), "The app has no window")
+        XCTAssertEqual(window.frame.width > window.frame.height, orientation.isLandscape, "The app is not turned the right way")
         chooseLibraryList(in: app)
 
-        if !app.cells.firstMatch.waitForExistence(timeout: 5) {
-            addArticle(at: "https://www.oneusefulthing.org/p/15-times-to-use-ai-and-5-not-to", in: app)
-        }
-        let row = app.cells.firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 120), "No article to open")
-        row.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30), "Reader web view not found")
+        try await firstArticle(in: app).tap()
+        XCTAssertTrue(app.webViews.firstMatch.appears(within: 30), "Reader web view not found")
         return app
     }
 

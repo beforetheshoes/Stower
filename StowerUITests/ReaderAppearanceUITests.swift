@@ -8,19 +8,17 @@ final class ReaderAppearanceUITests: XCTestCase {
     }
 
     @MainActor
-    func testAppearanceControlsFitAndClose() throws {
+    func testAppearanceControlsFitAndClose() async throws {
         let app = launchAtLibrary()
         chooseLibraryList(in: app)
 
-        let firstRow = app.cells.firstMatch
-        XCTAssertTrue(firstRow.waitForExistence(timeout: 5), "No library rows")
-        firstRow.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "Reader web view not found")
+        try await firstArticle(in: app).tap()
+        XCTAssertTrue(app.webViews.firstMatch.appears(within: 20), "Reader web view not found")
 
         let appearance = app.buttons["Appearance"]
-        XCTAssertTrue(appearance.waitForExistence(timeout: 5), "Appearance button not found")
+        XCTAssertTrue(appearance.appears(within: 5), "Appearance button not found")
         appearance.tap()
-        sleep(1)
+        XCTAssertTrue(app.staticTexts["Primary Accent"].appears(within: 5), "Appearance controls did not open")
         try save(app.screenshot(), name: "appearance_panel")
 
         // The reader's own toolbar has a Done button too, under the panel.
@@ -41,7 +39,7 @@ final class ReaderAppearanceUITests: XCTestCase {
         let window = app.windows.firstMatch.frame
         XCTAssertTrue(window.contains(done.frame), "Done is off screen: \(done.frame) in \(window)")
         done.tap()
-        XCTAssertTrue(app.staticTexts["Primary Accent"].waitForNonExistence(timeout: 5), "Appearance controls stayed open after Done")
+        XCTAssertTrue(app.staticTexts["Primary Accent"].disappears(within: 5), "Appearance controls stayed open after Done")
     }
 
     private func save(_ screenshot: XCUIScreenshot, name: String) throws {
