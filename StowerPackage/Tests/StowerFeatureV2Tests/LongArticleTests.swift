@@ -168,8 +168,23 @@ struct LongArticleTests {
     /// this one busy for seconds at a time.
     @Test(.timeLimit(.minutes(3)))
     func theAppAnswersWhileALongArticleIsSaved() async {
-        await #expect(processExitsWith: .success) {
-            try await LongArticleTests().saveALongArticle()
+        // Swift Testing waits for the other process without giving up its
+        // thread. While any `TestStore` exists that would be the main thread,
+        // and every test that shows a page would stand still until the article
+        // is saved, so the wait gets threads of its own.
+        await withTaskExecutorPreference(ThreadsOfItsOwn()) {
+            await #expect(processExitsWith: .success) {
+                try await LongArticleTests().saveALongArticle()
+            }
+        }
+    }
+
+    private final class ThreadsOfItsOwn: TaskExecutor {
+        private let queue = DispatchQueue(label: "LongArticleTests", attributes: .concurrent)
+
+        func enqueue(_ job: consuming ExecutorJob) {
+            let job = UnownedJob(job)
+            queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
         }
     }
     #endif
