@@ -223,4 +223,54 @@ struct SavedArticleProtectionTests {
         #expect(try await repository.fetchLibrary(.all).map(\.id) == [item.id])
         #expect(try await text(of: item.id) == "Saved again.")
     }
+
+    // MARK: - Cut short
+
+    @Test(arguments: [true, false])
+    func aSaveCutShortBeforeItsCopyWasInPlaceIsFinished(retried: Bool) async throws {
+        // The article was written, and the app quit before the page itself
+        // was installed.
+        let jobID = try await repository.enqueueSave(.url, source)
+        _ = try await repository.claimNextIngestionJob(Date(timeIntervalSince1970: 1_700_001_000))
+        let item = try await QueuedSave.$jobID.withValue(jobID) {
+            try await repository.createItemFromIngestion(result())
+        }
+        try await repository.setStarred(item.id, true)
+        if retried {
+            try await repository.releaseIngestionJobs([jobID])
+        } else {
+            // It failed for good, and the reader saves the article again.
+            for _ in 0..<3 {
+                try await repository.failIngestionJob(jobID, "No space left.", Date(timeIntervalSince1970: 1_700_001_000))
+                _ = try await repository.claimNextIngestionJob(Date(timeIntervalSince1970: 1_700_001_000))
+            }
+            #expect(try await repository.fetchFailedIngestionJobs().map(\.id) == [jobID])
+            #expect(try await repository.enqueueSave(.url, source) != jobID)
+        }
+
+        try await drainIngestionQueue(of: repository) { _ in result(body: "The whole page.") }
+
+        #expect(try await text(of: item.id) == "The whole page.")
+        #expect(try await repository.loadItem(item.id)?.isStarred == true)
+    }
+
+    @Test
+    func aSaveCutShortAfterFindingTheArticleDoesNotFetchIt() async throws {
+        let item = try await repository.createItemFromIngestion(result())
+        let jobID = try await repository.enqueueSave(.url, source)
+        _ = try await repository.claimNextIngestionJob(Date(timeIntervalSince1970: 1_700_001_000))
+        let kept = try await QueuedSave.$jobID.withValue(jobID) {
+            try await repository.keepSavedArticle(source, nil)
+        }
+        #expect(kept?.id == item.id)
+        // The app quits here.
+        try await repository.releaseIngestionJobs([jobID])
+
+        try await drainIngestionQueue(of: repository) { _ in
+            Issue.record("An article that is already saved is not fetched again.")
+            return result(body: "Saved again.")
+        }
+
+        #expect(try await text(of: item.id) == "The text of the post.")
+    }
 }

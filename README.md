@@ -37,6 +37,7 @@ There is no separate Mac project and no SwiftData persistence stack. Both app pl
 - Offline HTML archives, native PDF presentation, selection, and find-in-page
 - Reader appearance controls, listening, and on-device Foundation Models summary/Q&A
 - URL and text App Intents for Siri, Shortcuts, Spotlight, and Apple Intelligence surfaces
+- Saving from anywhere that can open a link: `stower://save?url=<page address>&tag=<tag>`, both percent-encoded, the tag optional
 - App Group ingestion from the share extension
 - Transactional ingestion claims, bounded retries, crash recovery, and visible import failures
 - Database-backed live observation for library rows, counts, and tags

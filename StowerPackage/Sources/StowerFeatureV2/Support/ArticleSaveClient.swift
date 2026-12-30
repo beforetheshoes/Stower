@@ -162,9 +162,12 @@ public struct ArticleSaveClient: Sendable {
             var repository
             @Dependency(\.readableTextClient)
             var readableTextClient
-            guard try await repository.keepSavedArticle(url.absoluteString, nil) == nil,
-                  let result = try await readableTextClient.fetch(url)
-            else { return nil }
+            do {
+                guard try await repository.keepSavedArticle(url.absoluteString, nil) == nil else { return nil }
+            } catch is SaveCancelledError {
+                return nil
+            }
+            guard let result = try await readableTextClient.fetch(url) else { return nil }
             try Task.checkCancellation()
             return try await repository.createProvisionalItem(result)
         }

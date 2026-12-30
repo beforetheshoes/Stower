@@ -11,7 +11,7 @@ import SQLiteData
 extension StowerRepository {
     /// The article already saved from this address, if its copy is in place,
     /// so that the page need not be fetched. What the save asked for besides
-    /// the page, its tag, is added.
+    /// the page, its tag, is added. Throws when the save has been closed.
     static func _keepSavedArticle(
         database: any DatabaseWriter,
         scheduleSync: @escaping @Sendable () -> Void
@@ -28,11 +28,7 @@ extension StowerRepository {
             }
             guard isKnown else { return nil }
             let item: SavedItem? = try await database.write { db in
-                do {
-                    _ = try queuedSaveDate(db)
-                } catch is SaveCancelledError {
-                    return nil
-                }
+                _ = try queuedSaveDate(db)
                 guard let id = try savedArticleID(db, sourceURL: sourceURL, canonicalURL: canonicalURL) else {
                     return nil
                 }
@@ -74,6 +70,20 @@ extension StowerRepository {
             now: now
         )
         try recordSavedItem(db, itemID: itemID, now: now, uuid: uuid, addingTags: tags)
+        if let jobID = QueuedSave.jobID {
+            // Closed with the same write, or a save cut short right after it
+            // would look like one that has a page left to install.
+            try IngestionJobLocalTable
+                .find(jobID)
+                .where { $0.kind.eq(IngestionJob.Kind.url.rawValue) }
+                .update {
+                    $0.status = IngestionJob.Status.completed.rawValue
+                    $0.claimedAt = nil as Date?
+                    $0.processedAt = #bind(now as Date?)
+                    $0.lastError = nil as String?
+                }
+                .execute(db)
+        }
         guard let sync = try SavedItemSyncTable.find(itemID).fetchOne(db) else { return nil }
         return toDomain(sync: sync, local: try SavedItemContentLocalTable.find(itemID).fetchOne(db))
     }
@@ -96,10 +106,10 @@ extension StowerRepository {
             .where { $0.itemID.eq(itemID) }
             .select { ($0.localStatus, $0.localError, $0.captureVersion) }
             .fetchOne(db)
-        if local?.0 == "available" {
-            return true
-        }
         if let (status, error, captureVersion) = local {
+            if status == "available" {
+                return try captureVersion > 0 || !isBeingSaved(db, itemID: itemID)
+            }
             // One with a copy installed is being refreshed, or was when the
             // app quit. One with an error is missing something.
             guard ["notDownloaded", "downloading"].contains(status), error == nil, captureVersion == 0 else {
@@ -107,6 +117,15 @@ extension StowerRepository {
             }
         }
         return try SavedArticleCaptureSyncTable.where { $0.itemID.eq(itemID) }.fetchCount(db) > 0
+    }
+
+    /// Whether a save of this article wrote its text and did not get to the
+    /// end: it is still running, it was cut short, or it failed.
+    private static func isBeingSaved(_ db: Database, itemID: UUID) throws -> Bool {
+        try IngestionJobLocalTable
+            .where { $0.kind.eq(IngestionJob.Kind.url.rawValue) && $0.itemID.is(itemID) }
+            .where { $0.status.neq(IngestionJob.Status.completed.rawValue) }
+            .fetchCount(db) > 0
     }
 
     // MARK: - Tags that came with a save
