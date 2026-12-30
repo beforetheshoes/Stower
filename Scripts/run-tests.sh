@@ -7,9 +7,14 @@
 #        Scripts/run-tests.sh simulator  only the simulator tests
 #
 # Each step has a time limit, and the first one that fails stops the run. The
-# simulator tests are shared out over two iPhones and two iPads of their own.
-# Those are kept between runs, because a new simulator spends its first minutes
-# setting itself up, but Stower is installed anew and starts empty.
+# simulator tests run on an iPhone and an iPad of their own. Those are kept
+# between runs, because a new simulator spends its first minutes setting itself
+# up, but Stower is installed anew and starts empty.
+#
+# It leaves room for other work on the Mac. A simulator that starts keeps six
+# to eight processor cores busy for over a minute, so the two start one after
+# the other, and shut down at the end. More of them at once is hardly faster,
+# and slows the Mac down until tests run out of time.
 set -u
 cd "${0:A:h}/.."
 builds=$PWD/.build/tests
@@ -54,15 +59,32 @@ together() {
   done
 }
 
-# simulator <name> <device type>: the id of that simulator, made if missing.
-simulator() {
-  local id=$(xcrun simctl list devices available | sed -nE "s/^ +$1 \(([-0-9A-F]{36})\).*/\1/p" | head -1)
-  [[ -n $id ]] || id=$(xcrun simctl create "$1" "$2") || exit 1
-  # Waits until it has started, whether or not it already had.
-  xcrun simctl bootstatus $id -b > /dev/null || exit 1
-  xcrun simctl uninstall $id com.ryanleewilliams.stower.dev || exit 1
-  print $id
+# start_simulator <name> <device type>: starts that simulator, made if missing,
+# waits until it has settled, and leaves its id in $started.
+start_simulator() {
+  local name=$1 began=$SECONDS quiet_since=$SECONDS root busy
+  started=$(xcrun simctl list devices available | sed -nE "s/^ +Stower Tests $name \(([-0-9A-F]{36})\).*/\1/p" | head -1)
+  [[ -n $started ]] || started=$(xcrun simctl create "Stower Tests $name" $2) || exit 1
+  # Always from the start: SettingsEntryUITests needs the keyboard a simulator
+  # has only until a test first presses a key.
+  xcrun simctl shutdown $started 2> /dev/null
+  simulators+=($started)
+  step "$name start" 300 xcrun simctl bootstatus $started -b || exit 1
+  # It counts as started long before it is done setting itself up. An iPhone
+  # that has nothing to do still uses one to two cores.
+  while (( SECONDS - quiet_since < 15 )); do
+    (( SECONDS - began < 300 )) || { print "FAILED  $name was still busy after 300 s"; exit 1 }
+    sleep 1
+    root=$(pgrep -f "launchd_sim .*$started")
+    busy=$(ps -Ao ppid,pcpu | awk -v root=$root '$1 == root { sum += $2 } END { print int(sum) }')
+    (( busy < 300 )) || quiet_since=$SECONDS
+  done
+  xcrun simctl uninstall $started com.ryanleewilliams.stower.dev || exit 1
+  print "settled $name  $((SECONDS - began)) s"
 }
+simulators=()
+trap 'for id in $simulators; do xcrun simctl shutdown $id 2> /dev/null; done' EXIT
+trap 'for job in $(pgrep -P $$); do pkill -TERM -P $job; done; exit 1' INT TERM
 
 xcode=(xcodebuild -workspace Stower.xcworkspace -scheme Stower -skipMacroValidation -derivedDataPath $builds
   COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$compiled)
@@ -78,43 +100,25 @@ zsystem flock -t 0 $compiled/lock 2>/dev/null || {
   zsystem flock -t 1800 $compiled/lock || { print "FAILED  Another test run has not finished in 30 minutes"; exit 1 }
 }
 
-# The iPad that runs SettingsEntryUITests starts again each time, for the
-# keyboard a simulator has only until a test first presses a key. It does so
-# now to have settled by the time its tests begin. One that is missing is made
-# further down.
-first_pad_name='"Stower Tests iPad 1"'
-restart="'iPad restart' 300 zsh -c 'xcrun simctl shutdown $first_pad_name; xcrun simctl boot $first_pad_name && xcrun simctl bootstatus $first_pad_name || true'"
-
 if [[ ${1:-all} == simulator ]]; then
-  together $simulator_build $restart
+  together $simulator_build
 else
   together "Lint 120 swiftlint lint --quiet --strict --config .swiftlint.yml"
-  together $simulator_build $restart "'Package build' 900 swift build --package-path StowerPackage --build-tests"
+  together $simulator_build "'Package build' 900 swift build --package-path StowerPackage --build-tests"
   # Alone, because some of these tests wait for real pages to be drawn.
   together "'Package tests' 300 swift test --package-path StowerPackage --skip-build"
   together "'macOS build' 900 $xcode CODE_SIGNING_ALLOWED=NO -destination generic/platform=macOS build"
   together "'iOS build' 900 $xcode CODE_SIGNING_ALLOWED=NO -destination generic/platform=iOS build"
 fi
 
-phones=("$(simulator 'Stower Tests iPhone 1' 'iPhone 17 Pro')" "$(simulator 'Stower Tests iPhone 2' 'iPhone 17 Pro')")
-pad=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB
-pads=("$(simulator 'Stower Tests iPad 1' $pad)" "$(simulator 'Stower Tests iPad 2' $pad)")
-[[ ${#${=phones}} == 2 && ${#${=pads}} == 2 ]] || { print "FAILED  Could not start the simulators"; exit 1 }
+start_simulator iPhone 'iPhone 17 Pro'; phone=$started
+start_simulator iPad com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB; pad=$started
 
-# About half of the time on each device. The second simulator runs whatever
-# is not listed here, so a new test is never left out.
-first_phone=(ShareSheetUITests ReaderNoticeUITests ReopenLastArticleUITests ImportMenuUITests)
-first_pad=(ShareSheetUITests ReaderNoticeUITests SettingsEntryUITests ReaderImageUITests ImportMenuUITests)
-# simulator_tests <name> <id> <xcodebuild arguments...>
+# simulator_tests <name> <id>
 simulator_tests() {
-  local name=$1 id=$2; shift 2
-  rm -rf "$logs/$name.xcresult"
-  print "'$name' 600 xcodebuild test-without-building -xctestrun ${(q)$(print $builds/Build/Products/*iphonesimulator*.xctestrun)} -destination id=$id -resultBundlePath '$logs/$name.xcresult' $*"
+  rm -rf "$logs/$1.xcresult"
+  print "'$1' 1200 xcodebuild test-without-building -xctestrun ${(q)$(print $builds/Build/Products/*iphonesimulator*.xctestrun)} -destination id=$2 -resultBundlePath '$logs/$1.xcresult' -only-testing:StowerUITests"
 }
-together \
-  "$(simulator_tests 'iPhone tests 1' $phones[1] -only-testing:StowerUITests/${^first_phone})" \
-  "$(simulator_tests 'iPhone tests 2' $phones[2] -only-testing:StowerUITests -skip-testing:StowerUITests/${^first_phone})" \
-  "$(simulator_tests 'iPad tests 1' $pads[1] -only-testing:StowerUITests/${^first_pad})" \
-  "$(simulator_tests 'iPad tests 2' $pads[2] -only-testing:StowerUITests -skip-testing:StowerUITests/${^first_pad})"
+together "$(simulator_tests 'iPhone tests' $phone)" "$(simulator_tests 'iPad tests' $pad)"
 
 print "Everything passed in $((SECONDS - start)) s"

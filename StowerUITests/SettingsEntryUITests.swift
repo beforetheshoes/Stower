@@ -36,7 +36,7 @@ final class SettingsEntryUITests: XCTestCase {
         // claimed the shortcut, and an app can only do that while a keyboard is
         // attached. A simulator that has just started has one, so the app does
         // it at launch. The first key XCTest presses detaches it until the next
-        // start, which is why Scripts/run-tests.sh restarts this iPad. After
+        // start, which is why Scripts/run-tests.sh starts the iPad anew. After
         // that a keyboard is there for a quarter of a second at each press:
         // Command alone gives the app that long to claim its shortcuts, which
         // is usually enough when this test is run again by itself.

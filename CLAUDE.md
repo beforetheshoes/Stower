@@ -27,7 +27,7 @@ Open `Stower.xcworkspace` and use the unified `Stower` scheme for both iOS and m
 
 ## Commands
 
-`Scripts/run-tests.sh` runs everything a pull request needs: lint, package tests, both builds, and every simulator test on two iPhone and two iPad simulators at once. Each step has a time limit and the first failure stops the run. `Scripts/run-tests.sh simulator` runs only the simulator tests. No article has to be saved first. The single steps:
+`Scripts/run-tests.sh` runs everything a pull request needs: lint, package tests, both builds, and every simulator test on an iPhone and an iPad simulator at once. Each step has a time limit and the first failure stops the run. `Scripts/run-tests.sh simulator` runs only the simulator tests. No article has to be saved first. The single steps:
 
 ```bash
 cd StowerPackage && swift test
