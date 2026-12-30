@@ -32,9 +32,16 @@ final class SettingsEntryUITests: XCTestCase {
         settingsBar.buttons["Done"].tap()
         XCTAssertTrue(settingsBar.disappears(within: 5), "Settings stayed open after Done")
 
-        // Command-N goes first because iPadOS keeps Command-comma for its own
-        // Settings app until the app has been sent a key: pressed before any
-        // other, the shortcut leaves the app, and nothing in the app is asked.
+        // iPadOS opens its own Settings app on Command-comma unless the app has
+        // claimed the shortcut, and an app can only do that while a keyboard is
+        // attached. A simulator that has just started has one, so the app does
+        // it at launch. The first key XCTest presses detaches it until the next
+        // start, which is why Scripts/run-tests.sh restarts this iPad. After
+        // that a keyboard is there for a quarter of a second at each press:
+        // Command alone gives the app that long to claim its shortcuts, which
+        // is usually enough when this test is run again by itself.
+        app.typeKey(.command, modifierFlags: [])
+
         app.typeKey("n", modifierFlags: .command)
         let addSheet = app.navigationBars["Add URL"]
         XCTAssertTrue(addSheet.appears(within: 5), "Add URL did not open from Command-N")

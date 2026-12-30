@@ -78,11 +78,18 @@ zsystem flock -t 0 $compiled/lock 2>/dev/null || {
   zsystem flock -t 1800 $compiled/lock || { print "FAILED  Another test run has not finished in 30 minutes"; exit 1 }
 }
 
+# The iPad that runs SettingsEntryUITests starts again each time, for the
+# keyboard a simulator has only until a test first presses a key. It does so
+# now to have settled by the time its tests begin. One that is missing is made
+# further down.
+first_pad_name='"Stower Tests iPad 1"'
+restart="'iPad restart' 300 zsh -c 'xcrun simctl shutdown $first_pad_name; xcrun simctl boot $first_pad_name && xcrun simctl bootstatus $first_pad_name || true'"
+
 if [[ ${1:-all} == simulator ]]; then
-  together $simulator_build
+  together $simulator_build $restart
 else
   together "Lint 120 swiftlint lint --quiet --strict --config .swiftlint.yml"
-  together $simulator_build "'Package build' 900 swift build --package-path StowerPackage --build-tests"
+  together $simulator_build $restart "'Package build' 900 swift build --package-path StowerPackage --build-tests"
   # Alone, because some of these tests wait for real pages to be drawn.
   together "'Package tests' 300 swift test --package-path StowerPackage --skip-build"
   together "'macOS build' 900 $xcode CODE_SIGNING_ALLOWED=NO -destination generic/platform=macOS build"
