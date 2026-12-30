@@ -14,14 +14,30 @@ public enum QueuedSaveProgress: Equatable, Sendable {
 }
 
 extension StowerRepository {
-    /// Notes which item the current save became. Does nothing for a write
-    /// that is not made for a queued save.
-    static func recordSavedItem(_ db: Database, itemID: UUID) throws {
-        guard let jobID = QueuedSave.jobID else { return }
-        try IngestionJobLocalTable
-            .find(jobID)
-            .update { $0.itemID = #bind(itemID as UUID?) }
-            .execute(db)
+    /// Notes which item the current save became, and puts the tags it asked
+    /// for on that item. Each is added once: one the reader removes while the
+    /// page is still being fetched stays removed.
+    ///
+    /// A write that is not made for a queued save has only `names` to add.
+    static func recordSavedItem(
+        _ db: Database,
+        itemID: UUID,
+        now: Date,
+        uuid: UUIDGenerator,
+        addingTags names: [String] = []
+    ) throws {
+        var names = names
+        if let jobID = QueuedSave.jobID, let job = try IngestionJobLocalTable.find(jobID).fetchOne(db) {
+            names = merging(job.tags, into: names)
+            try IngestionJobLocalTable
+                .find(jobID)
+                .update {
+                    $0.itemID = #bind(itemID as UUID?)
+                    $0.tags = #bind([])
+                }
+                .execute(db)
+        }
+        try addTags(db, named: names, to: itemID, now: now, uuid: uuid)
     }
 
     static func _queuedSaveUpdates(

@@ -143,19 +143,19 @@ extension StowerRepository {
     ///
     /// Only the rendered page can say that two addresses are the same
     /// article, and by then the text has been saved as an article of its
-    /// own. The older one is kept, listed where the new save was, with what
-    /// the reader did to either.
+    /// own. The older one is kept, where it was in the list, with what the
+    /// reader did to either.
     static func mergeProvisionalItem(_ db: Database, id provisionalID: UUID, into itemID: UUID) throws {
         guard let provisional = try SavedItemSyncTable.find(provisionalID).fetchOne(db),
               let existing = try SavedItemSyncTable.find(itemID).fetchOne(db)
         else { return }
         let isStarred: Bool = provisional.isStarred || existing.isStarred
-        let position: Int? = provisional.lastReadBlockIndex ?? existing.lastReadBlockIndex
+        let isRead: Bool = provisional.isRead || existing.isRead
+        let position: Int? = existing.lastReadBlockIndex ?? provisional.lastReadBlockIndex
         try SavedItemSyncTable
             .find(itemID)
             .update {
-                $0.createdAt = #bind(provisional.createdAt)
-                $0.isRead = #bind(provisional.isRead)
+                $0.isRead = #bind(isRead)
                 $0.isStarred = #bind(isStarred)
                 $0.lastReadBlockIndex = #bind(position)
             }

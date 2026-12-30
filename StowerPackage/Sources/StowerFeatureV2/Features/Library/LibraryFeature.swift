@@ -162,7 +162,7 @@ public struct LibraryFeature {
         case removePendingSave(UUID)
         case sourceURLChanged(String)
         case saveURLTapped
-        case saveExternalURL(URL)
+        case saveExternalURL(URL, tag: String? = nil)
         /// A URL was placed in the ingestion queue. The app reducer drains
         /// the queue in response.
         case urlQueued(URL)
@@ -679,14 +679,14 @@ public struct LibraryFeature {
                 state.errorMessage = nil
                 return enqueueURL(url)
 
-            case .saveExternalURL(let url):
+            case let .saveExternalURL(url, tag):
                 guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                     state.errorMessage = "The browser shared an invalid URL."
                     state.saveState = .failed
                     return .none
                 }
                 state.errorMessage = nil
-                return enqueueURL(url)
+                return enqueueURL(url, tag: tag)
 
             case .urlQueued:
                 // Saving is asynchronous: the sheet closes, the field clears,
@@ -968,11 +968,11 @@ public struct LibraryFeature {
     /// Hands a URL to the ingestion queue. The fetch itself runs in the
     /// background (the app reducer drains the queue), so the user is never
     /// held in a modal while a page loads.
-    private func enqueueURL(_ url: URL) -> EffectOf<Self> {
+    private func enqueueURL(_ url: URL, tag: String? = nil) -> EffectOf<Self> {
         let repository = self.repository
         return .run { send in
             do {
-                try await repository.enqueueIngestionJob(.url, url.absoluteString)
+                try await repository.enqueueURL(url, tag: tag)
                 await send(.urlQueued(url))
             } catch {
                 await send(.saveURLFailed(error.localizedDescription))

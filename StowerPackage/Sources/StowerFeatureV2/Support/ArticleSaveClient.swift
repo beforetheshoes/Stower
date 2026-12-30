@@ -50,6 +50,9 @@ public struct ArticleSaveClient: Sendable {
             var repository
             @Dependency(\.urlIngestionClient)
             var ingestionClient
+            if let item = try await repository.keepSavedArticle(url.absoluteString, nil) {
+                return ArticleSaveResult(item: item, state: item.processingState)
+            }
             // A retry puts an article whose earlier capture failed back to
             // "still saving".
             try? await repository.markProvisionalCapture(url.absoluteString, nil)
@@ -66,15 +69,19 @@ public struct ArticleSaveClient: Sendable {
                 })
                 captured = result
                 try Task.checkCancellation()
+                // The page may turn out to be one the library has, under
+                // another address.
+                if let item = try await repository.keepSavedArticle(url.absoluteString, result.canonicalURL) {
+                    discard(result)
+                    return ArticleSaveResult(item: item, state: item.processingState)
+                }
                 // Finishes the article in place if its text was saved ahead
                 // of this capture.
                 let item = try await repository.createItemFromIngestion(result)
                 return try await finish(result: result, item: item, repository: repository)
             } catch {
                 // Nothing will install what was captured.
-                if let artifact = captured?.webCapture {
-                    try? FileManager.default.removeItem(at: artifact.stagedPackageURL.deletingLastPathComponent())
-                }
+                discard(captured)
                 // The text that was saved first stays readable; say why the
                 // offline copy is missing. Being backgrounded or cancelled is
                 // not a failure: the job runs again. Nor is an article that
@@ -155,7 +162,9 @@ public struct ArticleSaveClient: Sendable {
             var repository
             @Dependency(\.readableTextClient)
             var readableTextClient
-            guard let result = try await readableTextClient.fetch(url) else { return nil }
+            guard try await repository.keepSavedArticle(url.absoluteString, nil) == nil,
+                  let result = try await readableTextClient.fetch(url)
+            else { return nil }
             try Task.checkCancellation()
             return try await repository.createProvisionalItem(result)
         }
@@ -188,6 +197,21 @@ public struct ArticleSaveClient: Sendable {
             throw ArticleCapturePackageError.aggregateHashMismatch
         }
         return data
+    }
+
+    /// Deletes the files of a page that nothing is going to install.
+    private static func discard(_ result: IngestionResult?) {
+        if let artifact = result?.webCapture {
+            try? FileManager.default.removeItem(at: artifact.stagedPackageURL.deletingLastPathComponent())
+        }
+        if let hash = result?.pdfSHA256 {
+            try? FileManager.default.removeItem(at: stagedPDF(hash: hash))
+        }
+    }
+
+    /// Where a PDF fetched from a link waits for its item.
+    private static func stagedPDF(hash: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("stower-pdf-stage-\(hash).pdf")
     }
 
     private static func finish(
@@ -231,8 +255,7 @@ public struct ArticleSaveClient: Sendable {
         // Preserve the existing non-HTML short circuits and imported/legacy
         // behaviors while new ordinary web articles use native captures.
         if result.renderFormat == .pdf, let hash = result.pdfSHA256 {
-            let staged = FileManager.default.temporaryDirectory
-                .appendingPathComponent("stower-pdf-stage-\(hash).pdf")
+            let staged = stagedPDF(hash: hash)
             if FileManager.default.fileExists(atPath: staged.path) {
                 try PDFArchiver.archivePDF(from: staged, itemID: item.id)
                 try? FileManager.default.removeItem(at: staged)

@@ -4,11 +4,12 @@ import Foundation
 import StowerData
 
 public struct AppIntentIngestionClient: Sendable {
-    public var enqueueURL: @Sendable (URL) async throws -> Void
+    /// Queues a page, and the tag its article gets if one was given.
+    public var enqueueURL: @Sendable (URL, String?) async throws -> Void
     public var enqueueText: @Sendable (String) async throws -> Void
 
     public init(
-        enqueueURL: @escaping @Sendable (URL) async throws -> Void,
+        enqueueURL: @escaping @Sendable (URL, String?) async throws -> Void,
         enqueueText: @escaping @Sendable (String) async throws -> Void
     ) {
         self.enqueueURL = enqueueURL
@@ -18,13 +19,13 @@ public struct AppIntentIngestionClient: Sendable {
 
 private enum AppIntentIngestionClientKey: DependencyKey {
     static let liveValue = AppIntentIngestionClient(
-        enqueueURL: { url in
+        enqueueURL: { url, tag in
             try prepareDependencies {
                 try $0.bootstrapStowerDatabase(enableSync: false)
             }
             @Dependency(\.stowerRepository)
             var repository
-            try await repository.enqueueIngestionJob(.url, url.absoluteString)
+            try await repository.enqueueURL(url, tag: tag)
         },
         enqueueText: { text in
             try prepareDependencies {
@@ -40,7 +41,7 @@ private enum AppIntentIngestionClientKey: DependencyKey {
     )
 
     static let testValue = AppIntentIngestionClient(
-        enqueueURL: { _ in },
+        enqueueURL: { _, _ in },
         enqueueText: { _ in }
     )
 }
@@ -80,10 +81,14 @@ public struct SaveURLToStowerIntent: AppIntent {
     @Parameter(title: "URL")
     public var url: URL
 
+    @Parameter(title: "Tag", description: "Added to the article. Leave empty for no tag.")
+    public var tag: String?
+
     public init() {}
 
-    public init(url: URL) {
+    public init(url: URL, tag: String? = nil) {
         self.url = url
+        self.tag = tag
     }
 
     public func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -91,7 +96,7 @@ public struct SaveURLToStowerIntent: AppIntent {
             throw StowerIntentError.invalidURL
         }
         let ingestion = currentAppIntentIngestionClient()
-        try await ingestion.enqueueURL(url)
+        try await ingestion.enqueueURL(url, SaveTag.name(from: tag))
         return .result(dialog: "Saved to Stower.")
     }
 }

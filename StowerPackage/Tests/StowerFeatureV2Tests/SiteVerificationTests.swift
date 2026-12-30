@@ -15,7 +15,7 @@ struct SiteVerificationQueueTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let source = "https://example.com/post"
 
-    private func result(url: String) -> IngestionResult {
+    private func result(url: String, state: ProcessingState = .ready) -> IngestionResult {
         IngestionResult(
             title: "A Post",
             sourceURL: url,
@@ -28,7 +28,7 @@ struct SiteVerificationQueueTests {
             readingTimeMinutes: 1,
             hasRichMedia: false,
             renderFormat: .structuredV1,
-            processingState: .ready,
+            processingState: state,
             processingError: nil,
             document: ReaderDocument(title: "A Post", blocks: [.paragraph([.text("The text of the post.")])]),
             plainText: "The text of the post.",
@@ -98,17 +98,19 @@ struct SiteVerificationQueueTests {
     func theHeldSaveGoesOnceThePageIsSavedOrItIsRemoved() async throws {
         let database = try StowerDatabase.makeDatabase()
         let repository = StowerRepository.live(database: database, cloudSyncClient: .noop)
-        let item = try await repository.createItemFromIngestion(result(url: source))
+        // An article with something missing, which saving it again fetches.
+        let incomplete = result(url: source, state: .partial)
+        let item = try await repository.createItemFromIngestion(incomplete)
 
-        _ = try await holdSave(in: repository)
-        _ = try await repository.updateItemFromIngestion(item.id, result(url: source))
+        #expect(try await holdSave(in: repository) == 1)
+        _ = try await repository.updateItemFromIngestion(item.id, incomplete)
         #expect(try await pending(in: database).isEmpty)
 
-        _ = try await holdSave(in: repository)
-        _ = try await repository.createItemFromIngestion(result(url: source))
+        #expect(try await holdSave(in: repository) == 1)
+        _ = try await repository.createItemFromIngestion(incomplete)
         #expect(try await pending(in: database).isEmpty)
 
-        _ = try await holdSave(in: repository)
+        #expect(try await holdSave(in: repository) == 1)
         let held = try #require(try await pending(in: database).first)
         try await repository.dismissIngestionJob(held.id, now)
         #expect(try await pending(in: database).isEmpty)

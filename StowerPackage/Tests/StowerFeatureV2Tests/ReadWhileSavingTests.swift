@@ -113,17 +113,17 @@ struct ReadWhileSavingTests {
     }
 
     @Test
-    func savingAnArticleAgainStillStartsItAfresh() async throws {
-        // Only a provisional row is finished in place. Saving a URL the
-        // library already has captured keeps its existing behaviour.
+    func savingAnArticleAgainLeavesItAsItIs() async throws {
         let (_, repository) = try makeRepository()
         let first = try await repository.createItemFromIngestion(result())
         try await repository.setStarred(first.id, true)
+        let before = try await repository.loadItem(first.id)
 
         let second = try await repository.createItemFromIngestion(result(body: "Saved again."))
 
         #expect(second.id == first.id)
-        #expect(second.isStarred == false)
+        #expect(second.isStarred)
+        #expect(try await repository.loadItem(first.id) == before)
     }
 
     @Test
