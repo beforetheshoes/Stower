@@ -170,7 +170,7 @@ enum EPUBInternalLinks {
         }
     }
 
-    private static func mapInlines(
+    static func mapInlines(
         of block: ReaderBlock,
         _ transform: (ReaderInline) -> ReaderInline
     ) -> ReaderBlock {

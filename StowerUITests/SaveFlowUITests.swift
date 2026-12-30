@@ -74,7 +74,7 @@ final class SaveFlowUITests: XCTestCase {
     @MainActor
     func testArticleOpensWithItsTitleBelowTheToolbar() throws {
         let app = launchAtLibrary()
-        let article = try saveSelvage(in: app)
+        let article = try save("Selvage", in: app)
         for _ in 0..<3 {
             article.tap()
             let title = app.webViews.firstMatch.staticTexts["Selvage"].firstMatch
@@ -94,9 +94,17 @@ final class SaveFlowUITests: XCTestCase {
     @MainActor
     func testATappedFootnoteStaysInTheArticle() throws {
         let app = launchAtLibrary()
-        try saveSelvage(in: app).tap()
+        // Not a page that another test saves: a save that was cut off when
+        // that test ended is only taken up again after ten minutes.
+        let article = try save("Bobbin", in: app)
+        // The page is loaded again when the whole article has been saved, and
+        // a tap at that moment is lost. `QuickCopyLinkTests` covers footnotes
+        // in the copy that is shown until then.
+        let saving = article.activityIndicators["Refreshing reader view"]
+        XCTAssertTrue(saving.disappears(within: 60), "The article was still being saved")
+        article.tap()
         let page = app.webViews.firstMatch
-        let title = page.staticTexts["Selvage"].firstMatch
+        let title = page.staticTexts["Bobbin"].firstMatch
         XCTAssertTrue(title.appears(within: 20), "The article opened without its title")
         let footnote = page.links.matching(NSPredicate(format: "label MATCHES %@", "\\[?1\\]?")).firstMatch
         XCTAssertTrue(footnote.appears(within: 10), "The article has no footnote")
@@ -109,26 +117,27 @@ final class SaveFlowUITests: XCTestCase {
         footnote.tap()
         sleep(2)
         XCTAssertEqual(app.state, .runningForeground, "The footnote opened another app")
-        XCTAssertTrue(app.navigationBars["Selvage"].exists, "The footnote left the article")
+        XCTAssertTrue(app.navigationBars["Bobbin"].exists, "The footnote left the article")
         XCTAssertNotEqual(footnote.frame.minY, before, "The page did not move to the note")
     }
 
+    /// Saves the Wikipedia page with this title.
     @MainActor
-    private func saveSelvage(in app: XCUIApplication) throws -> XCUIElement {
+    private func save(_ title: String, in app: XCUIApplication) throws -> XCUIElement {
         app.buttons["Add"].tap()
         app.buttons["Add URL…"].tap()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.appears(within: 5), "URL field not found")
         sleep(1)
         field.tap()
-        field.typeText("https://en.wikipedia.org/wiki/Selvage")
+        field.typeText("https://en.wikipedia.org/wiki/\(title)")
         app.navigationBars["Add URL"].buttons["Add"].tap()
 
         // The placeholder row names the address, and is not the article.
         let pending = app.descendants(matching: .any)["pendingSaveRow"].firstMatch
         _ = pending.appears(within: 3)
         XCTAssertTrue(pending.disappears(within: 40), "The save was still waiting for its text")
-        let article = app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", "Selvage")).firstMatch
+        let article = app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", title)).firstMatch
         XCTAssertTrue(article.appears(within: 40), "The article was not saved")
         return article
     }

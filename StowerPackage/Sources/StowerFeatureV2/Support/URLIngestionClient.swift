@@ -98,7 +98,9 @@ public struct ExtractionPipelineClient: Sendable {
         // index shifted out of step with the rendered page.
         let root = try document.select("#stower-reader-article").first()
             ?? chooseRoot(document: document)
-        let parsed = try parseBlocks(root: root, baseURL: sourceURL)
+        var internalLinks = try ArticleInternalLinks(marking: root, sourceURL: sourceURL)
+        var parsed = try parseBlocks(root: root, baseURL: sourceURL)
+        parsed.blocks = internalLinks.removeMarks(from: parsed.blocks)
         let cleanedBlocks = sanitizeBlocks(parsed.blocks)
         let siteNameHint = nonEmpty(try? document.select("meta[property=og:site_name]").first()?.attr("content"))
             ?? sourceURL.host
@@ -109,7 +111,7 @@ public struct ExtractionPipelineClient: Sendable {
             siteName: siteNameHint,
             author: authorHint
         )
-        let finalBlocks = deduped.isEmpty ? parsed.blocks : deduped
+        let finalBlocks = internalLinks.resolve(in: deduped.isEmpty ? parsed.blocks : deduped)
 
         let plainText = plainTextFromBlocks(finalBlocks)
         let excerpt = plainText.isEmpty ? nil : String(plainText.prefix(220))
