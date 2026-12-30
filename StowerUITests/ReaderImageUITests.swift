@@ -28,7 +28,8 @@ final class ReaderImageUITests: XCTestCase {
 
         let close = app.buttons["Close Image"]
         XCTAssertTrue(close.appears(within: 5), "The picture did not open")
-        let enlarged = app.webViews.firstMatch.images["Heights by lock"].firstMatch
+        // The article behind it still has its own, smaller one.
+        let enlarged = app.otherElements["Enlarged Image"].images["Heights by lock"].firstMatch
         XCTAssertTrue(enlarged.appears(within: 20), "The picture is not shown")
         let fitted = enlarged.frame.width
         try save(app.screenshot(), name: "image_open")
