@@ -150,7 +150,7 @@ public struct AppFeature {
     public enum Action: Equatable {
         case onAppear
         case sceneDidBecomeActive
-        case browserExtensionURLReceived(URL)
+        case browserExtensionURLReceived(URL, tag: String? = nil)
         /// Another app handed Stower a file ("Open in Stower").
         case fileOpened(URL)
         /// "Open in Stower" was tapped in the share extension. Carries the job
@@ -512,8 +512,8 @@ public struct AppFeature {
                 )
                 return .merge(effects)
 
-            case .browserExtensionURLReceived(let url):
-                return .send(.library(.saveExternalURL(url)))
+            case let .browserExtensionURLReceived(url, tag):
+                return .send(.library(.saveExternalURL(url, tag: tag)))
 
             case .sharedSaveOpened(let jobID):
                 // Whatever was on screen makes way: the library lists the save

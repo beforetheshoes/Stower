@@ -47,8 +47,8 @@ struct StowerApp: App {
                     store.send(.sharedSaveOpened(link.jobID))
                     return
                 }
-                guard case let .save(url) = BrowserExtensionLink(incomingURL) else { return }
-                store.send(.browserExtensionURLReceived(url))
+                guard case let .save(url, tag) = BrowserExtensionLink(incomingURL) else { return }
+                store.send(.browserExtensionURLReceived(url, tag: tag))
             }
     }
 }

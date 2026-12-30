@@ -47,18 +47,21 @@ extension StowerRepository {
     }
 
     /// Closes the held saves of a page that has now been saved, or is being
-    /// saved again, so its link is not listed beside the article.
-    static func closeHeldSaves(_ db: Database, matching keys: [String?], now: Date) throws {
+    /// saved again, so its link is not listed beside the article. Returns the
+    /// tags they asked for.
+    @discardableResult
+    static func closeHeldSaves(_ db: Database, matching keys: [String?], now: Date) throws -> [String] {
         let keys = Set(keys.compactMap(\.self))
-        guard !keys.isEmpty else { return }
-        let held: [(UUID, String)] = try IngestionJobLocalTable
+        guard !keys.isEmpty else { return [] }
+        let held: [(UUID, String, [String])] = try IngestionJobLocalTable
             .where { $0.status.eq(IngestionJob.Status.needsVerification.rawValue) }
-            .select { ($0.id, $0.payload) }
+            .select { ($0.id, $0.payload, $0.tags) }
             .fetchAll(db)
-        let matching: [UUID] = held
-            .filter { _, payload in normalizedURLKey(savedURL(fromPayload: payload)).map(keys.contains) ?? false }
-            .map(\.0)
-        guard !matching.isEmpty else { return }
+        let closed = held.filter { _, payload, _ in
+            normalizedURLKey(savedURL(fromPayload: payload)).map(keys.contains) ?? false
+        }
+        guard !closed.isEmpty else { return [] }
+        let matching: [UUID] = closed.map(\.0)
         try IngestionJobLocalTable
             .where { $0.id.in(matching) }
             .update {
@@ -67,5 +70,6 @@ extension StowerRepository {
                 $0.processedAt = #bind(now as Date?)
             }
             .execute(db)
+        return closed.reduce(into: []) { tags, save in tags = merging(save.2, into: tags) }
     }
 }

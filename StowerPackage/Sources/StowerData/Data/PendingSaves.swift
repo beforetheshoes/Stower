@@ -41,8 +41,8 @@ public struct PendingSave: Equatable, Identifiable, Sendable {
     /// The item is written a moment before its job is marked complete, and
     /// the two are observed separately, so for that moment an article would
     /// otherwise be listed twice. An article saved before the job was queued
-    /// does not count: saving a URL again refreshes it, and that work is
-    /// still worth showing.
+    /// does not count: its capture may be incomplete and is then made again,
+    /// and that work is still worth showing.
     public static func notYetArrived(_ pending: [PendingSave], among items: [SavedItem]) -> [PendingSave] {
         guard !pending.isEmpty else { return [] }
         var arrived = [String: Date]()

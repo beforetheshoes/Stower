@@ -17,16 +17,16 @@ final class ReaderNoticeUITests: XCTestCase {
         chooseLibraryList(in: app)
         let article = app.cells.containing(NSPredicate(format: "label CONTAINS %@", site.title)).firstMatch
         addArticle(at: address, in: app)
-        XCTAssertTrue(article.waitForExistence(timeout: 30), "The article was not listed")
+        XCTAssertTrue(article.appears(within: 30), "The article was not listed")
         // The photo is waited for before the article is called incomplete.
         let incomplete = article.descendants(matching: .any)["Partial capture"].firstMatch
-        XCTAssertTrue(incomplete.waitForExistence(timeout: 90), "The article was not saved as incomplete")
+        XCTAssertTrue(incomplete.appears(within: 90), "The article was not saved as incomplete")
 
         article.tap()
         let title = app.webViews.firstMatch.staticTexts[site.title].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 20), "The article did not open")
+        XCTAssertTrue(title.appears(within: 20), "The article did not open")
         let close = app.buttons["reader.notice.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5), "There is no way to close the notice")
+        XCTAssertTrue(close.appears(within: 5), "There is no way to close the notice")
         sleep(1)
         try save(app.screenshot(), name: "notice")
         XCTAssertGreaterThan(title.frame.minY, close.frame.maxY, "The notice covers the article")
@@ -38,10 +38,10 @@ final class ReaderNoticeUITests: XCTestCase {
         XCTAssertFalse(close.isHittable, "The notice stayed on screen while reading")
         app.swipeDown()
         app.swipeDown()
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.appears(within: 5))
 
         close.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "The notice did not close")
+        XCTAssertTrue(close.disappears(within: 5), "The notice did not close")
         sleep(1)
         try save(app.screenshot(), name: "notice_closed")
         XCTAssertLessThan(title.frame.minY, titleWithNotice, "The notice left a gap")
@@ -51,14 +51,14 @@ final class ReaderNoticeUITests: XCTestCase {
         let again = launchAtLibrary()
         chooseLibraryList(in: again)
         article.tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 20), "The article did not open again")
+        XCTAssertTrue(title.appears(within: 20), "The article did not open again")
         sleep(1)
         XCTAssertFalse(close.exists, "The closed notice came back")
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         again.buttons["More"].firstMatch.tap()
         again.buttons["What’s Missing"].firstMatch.tap()
         let alert = again.alerts["This Article Is Incomplete"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5), "The menu does not say what is missing")
+        XCTAssertTrue(alert.appears(within: 5), "The menu does not say what is missing")
         XCTAssertTrue(alert.buttons["Refresh"].exists)
         try save(again.screenshot(), name: "notice_menu")
         alert.buttons["Close"].tap()
@@ -76,15 +76,15 @@ final class ReaderNoticeUITests: XCTestCase {
         chooseLibraryList(in: app)
         let article = app.cells.containing(NSPredicate(format: "label CONTAINS %@", site.title)).firstMatch
         addArticle(at: address, in: app)
-        XCTAssertTrue(article.waitForExistence(timeout: 30), "The article was not listed")
+        XCTAssertTrue(article.appears(within: 30), "The article was not listed")
         let incomplete = article.descendants(matching: .any)["Partial capture"].firstMatch
-        XCTAssertTrue(incomplete.waitForExistence(timeout: 90), "The article was not saved as incomplete")
+        XCTAssertTrue(incomplete.appears(within: 90), "The article was not saved as incomplete")
 
         article.tap()
         let title = app.webViews.firstMatch.staticTexts[site.title].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 20), "The article did not open")
+        XCTAssertTrue(title.appears(within: 20), "The article did not open")
         let close = app.buttons["reader.notice.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.appears(within: 5))
         sleep(1)
         let titleAtFirst = title.frame.minY
 
@@ -92,7 +92,7 @@ final class ReaderNoticeUITests: XCTestCase {
         for _ in 0..<4 where !undo.exists {
             app.swipeUp()
         }
-        XCTAssertTrue(undo.waitForExistence(timeout: 5), "The article was not marked as done")
+        XCTAssertTrue(undo.appears(within: 5), "The article was not marked as done")
         try save(app.screenshot(), name: "notice_finished")
         XCTAssertFalse(close.isHittable, "The notice came back over the end of the article")
 

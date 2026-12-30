@@ -102,31 +102,41 @@ extension StowerRepository {
             @Dependency(\.uuid)
             var uuid
             let tag: Tag = try await database.write { db -> Tag in
-                // Check for case-insensitive existing name.
-                let existing: [TagSyncTable] = try TagSyncTable.all.fetchAll(db)
-                if let hit = existing.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-                    return toDomain(tag: hit)
-                }
-                let id = uuid()
-                let draft = TagSyncTable.Draft(
-                    id: id,
-                    name: trimmed,
-                    colorHex: colorHex,
-                    createdAt: now,
-                    updatedAt: now
-                )
-                try TagSyncTable.insert { draft }.execute(db)
-                return Tag(
-                    name: trimmed,
-                    id: id,
-                    colorHex: colorHex,
-                    createdAt: now,
-                    updatedAt: now
-                )
+                try findOrCreateTag(db, name: trimmed, colorHex: colorHex, now: now, uuid: uuid)
             }
             scheduleSync()
             return tag
         }
+    }
+
+    static func findOrCreateTag(
+        _ db: Database,
+        name: String,
+        colorHex: String?,
+        now: Date,
+        uuid: UUIDGenerator
+    ) throws -> Tag {
+        // Check for case-insensitive existing name.
+        let existing: [TagSyncTable] = try TagSyncTable.all.fetchAll(db)
+        if let hit = existing.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            return toDomain(tag: hit)
+        }
+        let id = uuid()
+        let draft = TagSyncTable.Draft(
+            id: id,
+            name: name,
+            colorHex: colorHex,
+            createdAt: now,
+            updatedAt: now
+        )
+        try TagSyncTable.insert { draft }.execute(db)
+        return Tag(
+            name: name,
+            id: id,
+            colorHex: colorHex,
+            createdAt: now,
+            updatedAt: now
+        )
     }
 
     static func _renameTag(
@@ -175,22 +185,26 @@ extension StowerRepository {
             @Dependency(\.uuid)
             var uuid
             try await database.write { db in
-                // Dedupe: the unique index would reject a duplicate, but we
-                // pre-check so the caller sees a clean no-op on double-add.
-                let existing: [ItemTagSyncTable] = try ItemTagSyncTable
-                    .where { $0.itemID.eq(itemID) && $0.tagID.eq(tagID) }
-                    .fetchAll(db)
-                guard existing.isEmpty else { return }
-                let draft = ItemTagSyncTable.Draft(
-                    id: uuid(),
-                    itemID: itemID,
-                    tagID: tagID,
-                    createdAt: now
-                )
-                try ItemTagSyncTable.insert { draft }.execute(db)
+                try assignTag(db, tagID: tagID, to: itemID, now: now, uuid: uuid)
             }
             scheduleSync()
         }
+    }
+
+    static func assignTag(_ db: Database, tagID: UUID, to itemID: UUID, now: Date, uuid: UUIDGenerator) throws {
+        // Dedupe: the unique index would reject a duplicate, but we
+        // pre-check so the caller sees a clean no-op on double-add.
+        let existing: [ItemTagSyncTable] = try ItemTagSyncTable
+            .where { $0.itemID.eq(itemID) && $0.tagID.eq(tagID) }
+            .fetchAll(db)
+        guard existing.isEmpty else { return }
+        let draft = ItemTagSyncTable.Draft(
+            id: uuid(),
+            itemID: itemID,
+            tagID: tagID,
+            createdAt: now
+        )
+        try ItemTagSyncTable.insert { draft }.execute(db)
     }
 
     static func _removeTag(

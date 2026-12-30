@@ -20,11 +20,11 @@ final class ReaderOrganizeUITests: XCTestCase {
         openMore(in: app)
         app.buttons["Delete"].firstMatch.tap()
         let undo = app.buttons["Undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 5), "Undo was not offered")
+        XCTAssertTrue(undo.appears(within: 5), "Undo was not offered")
         attach(app, "deleted")
         XCTAssertFalse(row.exists, "The deleted article is still listed")
         undo.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Undo did not bring the article back")
+        XCTAssertTrue(row.appears(within: 5), "Undo did not bring the article back")
     }
 
     @MainActor
@@ -40,15 +40,15 @@ final class ReaderOrganizeUITests: XCTestCase {
         app.buttons["Star"].firstMatch.tap()
 
         openMore(in: app)
-        XCTAssertTrue(app.buttons["Unstar"].waitForExistence(timeout: 5), "The star was not kept")
+        XCTAssertTrue(app.buttons["Unstar"].appears(within: 5), "The star was not kept")
         app.buttons["Tags"].firstMatch.tap()
         let newTag = app.buttons["New Tag…"]
-        XCTAssertTrue(newTag.waitForExistence(timeout: 5), "New Tag is not in the Tags menu")
+        XCTAssertTrue(newTag.appears(within: 5), "New Tag is not in the Tags menu")
         attach(app, "tags")
         newTag.tap()
         let tag = "reader \(UUID().uuidString.prefix(4))"
         let field = app.textFields["Tag name"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "The New Tag sheet did not open")
+        XCTAssertTrue(field.appears(within: 5), "The New Tag sheet did not open")
         field.tap()
         field.typeText(tag)
         app.buttons["Create"].tap()
@@ -56,7 +56,7 @@ final class ReaderOrganizeUITests: XCTestCase {
         openMore(in: app)
         app.buttons["Tags"].firstMatch.tap()
         let given = app.buttons[tag]
-        XCTAssertTrue(given.waitForExistence(timeout: 5), "The new tag is not listed")
+        XCTAssertTrue(given.appears(within: 5), "The new tag is not listed")
         XCTAssertTrue(given.isSelected, "The new tag was not given to the article")
         attach(app, "tagged")
     }
@@ -67,9 +67,13 @@ final class ReaderOrganizeUITests: XCTestCase {
         chooseLibraryList(in: app)
         addArticle(at: address, in: app)
         let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", article.title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 60), "The article was not saved")
+        XCTAssertTrue(row.appears(within: 60), "The article was not saved")
+        // The More menu gains an item once the whole page is saved. If it is
+        // open at that moment it is drawn again, and a tap on it is lost.
+        let saving = row.activityIndicators["Refreshing reader view"]
+        XCTAssertTrue(saving.disappears(within: 30), "The article was still being saved")
         row.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "The reader did not open")
+        XCTAssertTrue(app.webViews.firstMatch.appears(within: 20), "The reader did not open")
         return row
     }
 
@@ -84,9 +88,9 @@ final class ReaderOrganizeUITests: XCTestCase {
     @MainActor
     private func openMore(in app: XCUIApplication) {
         let more = app.buttons["More"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 10), "More button not found")
+        XCTAssertTrue(more.appears(within: 10), "More button not found")
         more.tap()
-        XCTAssertTrue(app.buttons["Tags"].waitForExistence(timeout: 5), "The More menu did not open")
+        XCTAssertTrue(app.buttons["Tags"].appears(within: 5), "The More menu did not open")
     }
 
     @MainActor

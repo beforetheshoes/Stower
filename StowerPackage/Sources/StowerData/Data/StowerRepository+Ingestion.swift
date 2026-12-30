@@ -35,19 +35,36 @@ extension StowerRepository {
             @Dependency(\.uuid)
             var uuid
             let item: SavedItem = try await database.write { db -> SavedItem in
-                let savedSince = try queuedSaveDate(db)
-                try closeHeldSaves(
+                _ = try queuedSaveDate(db)
+                let savedID = try savedArticleID(db, sourceURL: result.sourceURL, canonicalURL: result.canonicalURL)
+                if let savedID, try hasCopy(db, itemID: savedID),
+                   let kept = try keep(
+                       db,
+                       itemID: savedID,
+                       sourceURL: result.sourceURL,
+                       canonicalURL: result.canonicalURL,
+                       now: now,
+                       uuid: uuid
+                   ) {
+                    return kept
+                }
+                let heldTags = try closeHeldSaves(
                     db,
                     matching: [normalizedURLKey(result.sourceURL), normalizedURLKey(result.canonicalURL)],
                     now: now
                 )
-                // The article's text may already be in the library, saved
-                // ahead of this capture so it could be read meanwhile. The
-                // capture finishes that row where it is: writing a fresh one
-                // would reset what the reader did in the meantime (read
-                // state, star, position), and under a different ID whenever
-                // the rendered page names another canonical URL.
-                if let unfinishedID = try unfinishedItemID(db, result: result, savedSince: savedSince) {
+                // Part of the article may already be in the library: its
+                // text, saved ahead of this capture so it could be read
+                // meanwhile, or what an earlier capture managed. This one
+                // finishes that row where it is: writing a fresh one would
+                // reset what the reader did in the meantime (read state,
+                // star, position), and under a different ID whenever the
+                // rendered page names another canonical URL.
+                if let unfinishedID = savedID {
+                    if let provisionalID = try provisionalItemID(db, sourceURL: result.sourceURL),
+                       provisionalID != unfinishedID {
+                        try mergeProvisionalItem(db, id: provisionalID, into: unfinishedID)
+                    }
                     try updateCapturedMetadata(db, id: unfinishedID, result: result, now: now)
                     try persistLocalContentAndCaches(
                         db: db,
@@ -57,21 +74,17 @@ extension StowerRepository {
                         uuid: uuid,
                         updateLocalStatus: localStatus(for: result.processingState)
                     )
-                    try recordSavedItem(db, itemID: unfinishedID)
+                    try recordSavedItem(db, itemID: unfinishedID, now: now, uuid: uuid, addingTags: heldTags)
                     if let sync = try SavedItemSyncTable.find(unfinishedID).fetchOne(db) {
                         let local = try SavedItemContentLocalTable.find(unfinishedID).fetchOne(db)
                         return toDomain(sync: sync, local: local)
                     }
                 }
-                let url = result.canonicalURL ?? result.sourceURL
-                // Items saved before IDs were derived from the URL carry a
-                // random ID. Re-saving such a URL must refresh that row, not
-                // add a second one beside it.
-                let itemID = try existingLiveItemID(db, matching: url) ?? stableItemID(from: url)
+                let itemID = stableItemID(from: result.canonicalURL ?? result.sourceURL)
                 let syncDraft = makeSyncDraft(id: itemID, result: result, now: now)
                 try SavedItemSyncTable.upsert { syncDraft }.execute(db)
                 try persistLocalContentAndCaches(db: db, itemID: itemID, result: result, now: now, uuid: uuid, updateLocalStatus: localStatus(for: result.processingState))
-                try recordSavedItem(db, itemID: itemID)
+                try recordSavedItem(db, itemID: itemID, now: now, uuid: uuid, addingTags: heldTags)
                 // Read back the just-written local row so the returned
                 // SavedItem carries the correct processingState (.ready)
                 // instead of defaulting to .queued from a nil local. Without
@@ -222,9 +235,8 @@ extension StowerRepository {
                 }
                 let url = result.canonicalURL ?? result.sourceURL
                 // An article already in the library is left exactly as it
-                // is: saving it again refreshes it through the capture, and
-                // text fetched without rendering the page must never replace
-                // a capture.
+                // is: text fetched without rendering the page must never
+                // replace a capture, or what there is of one.
                 guard try existingLiveItemID(db, matching: url) == nil,
                       try liveItemID(db, sourceURL: result.sourceURL) == nil
                 else { return nil }
@@ -240,7 +252,7 @@ extension StowerRepository {
                     uuid: uuid,
                     updateLocalStatus: ProvisionalContentStatus.capturePending
                 )
-                try recordSavedItem(db, itemID: itemID)
+                try recordSavedItem(db, itemID: itemID, now: now, uuid: uuid)
                 let local = try SavedItemContentLocalTable.find(itemID).fetchOne(db)
                 return toDomain(from: syncDraft, local: local, inferredContent: result.plainText)
             }
@@ -268,32 +280,6 @@ extension StowerRepository {
                 try setProvisionalCapture(db, id: id, failureMessage: failureMessage, now: now)
             }
         }
-    }
-
-    /// The article this capture finishes, if part of it is in the library
-    /// already: its text saved ahead of the capture, or a row that arrived
-    /// after the save was asked for and so came from the same request (an
-    /// interrupted attempt, a Refresh made while the save was queued).
-    ///
-    /// An article that was there before the save is not one: saving a URL
-    /// again starts it afresh.
-    private static func unfinishedItemID(
-        _ db: Database,
-        result: IngestionResult,
-        savedSince: Date?
-    ) throws -> UUID? {
-        let existingID = try existingLiveItemID(db, matching: result.canonicalURL ?? result.sourceURL)
-        if let provisionalID = try provisionalItemID(db, sourceURL: result.sourceURL) {
-            guard let existingID, existingID != provisionalID else { return provisionalID }
-            try mergeProvisionalItem(db, id: provisionalID, into: existingID)
-            return existingID
-        }
-        guard let savedSince,
-              let id = try existingID ?? liveItemID(db, sourceURL: result.sourceURL),
-              let createdAt = try SavedItemSyncTable.find(id).select(\.createdAt).fetchOne(db),
-              createdAt >= savedSince
-        else { return nil }
-        return id
     }
 
     /// The live article saved from exactly this URL whose capture has not

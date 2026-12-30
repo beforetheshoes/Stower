@@ -149,12 +149,12 @@ extension RenderedArticleExtractor {
     /// against the page's address they left the app for the website, so a
     /// footnote opened a browser.
     static func settleInternalLinks(_ article: Element, sourceURL: URL) throws {
-        let page = address(sourceURL)
+        let page = ArticleInternalLinks.address(sourceURL)
         var parts = try ArticleParts(article)
         try removeStaleContents(article, page: page, parts: &parts)
         for link in try article.select("a[href*=#]").array() {
             guard let url = URL(string: try link.attr("href")), let fragment = url.fragment(percentEncoded: false),
-                  !fragment.isEmpty, address(url) == page,
+                  !fragment.isEmpty, ArticleInternalLinks.address(url) == page,
                   parts.contains(fragment) else { continue }
             try link.attr("href", "#" + (url.fragment ?? fragment))
             try link.removeAttr("target")
@@ -168,7 +168,7 @@ extension RenderedArticleExtractor {
         func target(_ item: Element) throws -> String? {
             let links = item.children().array().filter { $0.tagName() == "a" }
             guard links.count == 1, let link = links.first, cleanText(item.ownText()).isEmpty,
-                  let url = URL(string: try link.attr("href")), address(url) == page,
+                  let url = URL(string: try link.attr("href")), ArticleInternalLinks.address(url) == page,
                   let fragment = url.fragment(percentEncoded: false), !fragment.isEmpty else { return nil }
             return fragment
         }
@@ -185,10 +185,6 @@ extension RenderedArticleExtractor {
                 }
             }
         }
-    }
-
-    private static func address(_ url: URL) -> String {
-        [url.host() ?? "", url.path(), url.query() ?? ""].joined(separator: "\n")
     }
 }
 

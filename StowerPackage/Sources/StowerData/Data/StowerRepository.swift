@@ -17,6 +17,12 @@ public struct StowerRepository: Sendable {
     /// straight away. Returns nil, and writes nothing, when the library
     /// already has the article. See `ProvisionalContentStatus`.
     public var createProvisionalItem: @Sendable (IngestionResult) async throws -> SavedItem?
+    /// Ends a save with the article the library already has for this address,
+    /// if its copy is in place. Nil when there is still a page to capture.
+    public var keepSavedArticle: @Sendable (
+        _ sourceURL: String,
+        _ canonicalURL: String?
+    ) async throws -> SavedItem?
     /// Records how the capture of a provisional article is going: a nil
     /// message means it is under way, anything else is why it failed. Does
     /// nothing unless the article saved from this URL is still provisional.
@@ -100,6 +106,9 @@ public struct StowerRepository: Sendable {
     /// Queues something the user is saving. Returns the job to follow with
     /// `queuedSaveUpdates`: a save already waiting is not queued twice.
     public var enqueueSave: @Sendable (IngestionJob.Kind, String) async throws -> UUID
+    /// Queues a page together with the tag its article gets. The same as
+    /// `enqueueSave` otherwise.
+    public var enqueueTaggedURL: @Sendable (_ url: String, _ tag: String) async throws -> UUID
     /// How a queued save is going, now and after every change.
     public var queuedSaveUpdates: @Sendable (UUID) -> AsyncThrowingStream<QueuedSaveProgress, any Error>
     public var claimNextIngestionJob: @Sendable (Date) async throws -> IngestionJob?
@@ -186,6 +195,7 @@ extension StowerRepository {
             isLiveItem: { _ in false },
             createItemFromIngestion: { _ in throw RepositoryError.notBootstrapped },
             createProvisionalItem: { _ in nil },
+            keepSavedArticle: { _, _ in nil },
             markProvisionalCapture: { _, _ in },
             contentStatusUpdates: { _ in AsyncThrowingStream { $0.finish() } },
             dismissedNotice: { _ in nil },
@@ -230,6 +240,7 @@ extension StowerRepository {
             saveReaderAppearanceSettings: { _ in },
             enqueueIngestionJob: { _, _ in },
             enqueueSave: { _, _ in throw RepositoryError.notBootstrapped },
+            enqueueTaggedURL: { _, _ in throw RepositoryError.notBootstrapped },
             queuedSaveUpdates: { _ in AsyncThrowingStream { $0.finish() } },
             claimNextIngestionJob: { _ in nil },
             claimNextIngestionJobOfKind: { _, _ in nil },
@@ -353,6 +364,7 @@ extension StowerRepository {
             isLiveItem: _isLiveItem(database: database),
             createItemFromIngestion: cachedCreateFromIngestion,
             createProvisionalItem: cachedCreateProvisionalItem,
+            keepSavedArticle: _keepSavedArticle(database: database, scheduleSync: scheduleSync),
             markProvisionalCapture: _markProvisionalCapture(database: database),
             contentStatusUpdates: _contentStatusUpdates(database: database),
             dismissedNotice: _dismissedNotice(database: database),
@@ -398,12 +410,13 @@ extension StowerRepository {
             saveSettings: _saveSettings(database: database),
             loadReaderAppearanceSettings: _loadReaderAppearanceSettings(database: database),
             saveReaderAppearanceSettings: _saveReaderAppearanceSettings(database: database),
-            enqueueIngestionJob: { _ = try await enqueueSave($0, $1) },
-            enqueueSave: enqueueSave,
+            enqueueIngestionJob: { _ = try await enqueueSave($0, $1, nil) },
+            enqueueSave: { try await enqueueSave($0, $1, nil) },
+            enqueueTaggedURL: { try await enqueueSave(.url, $0, $1) },
             queuedSaveUpdates: _queuedSaveUpdates(database: database),
             claimNextIngestionJob: _claimNextIngestionJob(database: database),
             claimNextIngestionJobOfKind: _claimNextIngestionJobOfKind(database: database),
-            completeIngestionJob: _completeIngestionJob(database: database),
+            completeIngestionJob: _completeIngestionJob(database: database, scheduleSync: scheduleSync),
             failIngestionJob: _failIngestionJob(database: database),
             releaseIngestionJobs: _releaseIngestionJobs(database: database),
             holdIngestionJobForVerification: _holdIngestionJobForVerification(database: database),

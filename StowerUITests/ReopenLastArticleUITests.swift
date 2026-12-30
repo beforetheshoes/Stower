@@ -10,34 +10,32 @@ final class ReopenLastArticleUITests: XCTestCase {
     }
 
     @MainActor
-    func testRelaunchReturnsToTheOpenArticleAndThenToTheLibrary() throws {
+    func testRelaunchReturnsToTheOpenArticleAndThenToTheLibrary() async throws {
         var app = launchAtLibrary()
 
         let filters = app.buttons["Filters"]
-        XCTAssertTrue(filters.waitForExistence(timeout: 10), "Filters button not found")
+        XCTAssertTrue(filters.appears(within: 10), "Filters button not found")
         filters.tap()
         let library = app.buttons["Library"]
-        XCTAssertTrue(library.waitForExistence(timeout: 5), "Library list not found")
+        XCTAssertTrue(library.appears(within: 5), "Library list not found")
         library.tap()
-        let firstRow = app.cells.firstMatch
-        XCTAssertTrue(firstRow.waitForExistence(timeout: 5), "No library rows")
-        firstRow.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "Reader web view not found")
+        try await firstArticle(in: app).tap()
+        XCTAssertTrue(app.webViews.firstMatch.appears(within: 20), "Reader web view not found")
 
         app.terminate()
         app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "The open article did not come back")
+        XCTAssertTrue(app.webViews.firstMatch.appears(within: 20), "The open article did not come back")
         try save(app.screenshot(), name: "reopened_article")
 
         // Go back to the library and leave from there.
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        XCTAssertTrue(app.buttons["Filters"].waitForExistence(timeout: 5), "Did not return to the library")
+        XCTAssertTrue(app.buttons["Filters"].appears(within: 5), "Did not return to the library")
         app.terminate()
         app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.buttons["Filters"].waitForExistence(timeout: 10), "Library not showing after relaunch")
-        XCTAssertFalse(app.webViews.firstMatch.waitForExistence(timeout: 4), "An article reopened after it was closed")
+        XCTAssertTrue(app.buttons["Filters"].appears(within: 10), "Library not showing after relaunch")
+        XCTAssertFalse(app.webViews.firstMatch.appears(within: 4), "An article reopened after it was closed")
     }
 
     private func save(_ screenshot: XCUIScreenshot, name: String) throws {

@@ -11,7 +11,7 @@ struct StowerAppIntentTests {
         let validURL = try #require(URL(string: "https://example.com/article"))
 
         try await withDependencies {
-            $0.appIntentIngestionClient.enqueueURL = { captured.setValue($0) }
+            $0.appIntentIngestionClient.enqueueURL = { url, _ in captured.setValue(url) }
         } operation: {
             _ = try await SaveURLToStowerIntent(url: validURL).perform()
         }

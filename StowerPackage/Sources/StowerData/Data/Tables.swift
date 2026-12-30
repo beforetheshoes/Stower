@@ -294,6 +294,9 @@ nonisolated public struct IngestionJobLocalTable: Hashable, Identifiable, Sendab
     public var lastError: String?
     /// The library item a save ended up in, once it has one.
     public var itemID: UUID?
+    /// Names of the tags the save asked for that are not on its item yet.
+    @Column(as: [String].JSONRepresentation.self)
+    public var tags = [String]()
 }
 
 /// CloudKit-synced manifest for a heavy payload stored in the app-managed

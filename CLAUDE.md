@@ -27,6 +27,8 @@ Open `Stower.xcworkspace` and use the unified `Stower` scheme for both iOS and m
 
 ## Commands
 
+`Scripts/run-tests.sh` runs everything a pull request needs: lint, package tests, both builds, and every simulator test on an iPhone and an iPad simulator at once. Each step has a time limit and the first failure stops the run. `Scripts/run-tests.sh simulator` runs only the simulator tests. No article has to be saved first. The single steps:
+
 ```bash
 cd StowerPackage && swift test
 swiftlint lint --config .swiftlint.yml --strict
@@ -35,6 +37,8 @@ xcodebuild build -workspace Stower.xcworkspace -scheme Stower -destination 'gene
 ```
 
 OS 27 simulator tests use `platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0`. For pull requests, GitHub (`.github/workflows/ci.yml`) runs SwiftLint on Linux. Xcode Cloud's "Pull request tests" workflow, which is set up in App Store Connect, runs the package tests through the `StowerFeature` scheme and the macOS and iOS builds. Its test machine has only the `ci_scripts` folder, so `ci_scripts/ci_pre_xcodebuild.sh` copies in any repository files that tests read. UI tests are run locally before a PR. Merges to `main` ship to TestFlight.
+
+UI tests wait with `appears(within:)` and `disappears(within:)` from `UITestSupport.swift`, which look at once; XCTest's own waits first look after a second. Wait for the thing the next step needs, never for a fixed time. Do not use `-parallel-testing-enabled`: it makes new simulators for every run, and starting those overloads the Mac.
 
 ## Key paths
 

@@ -71,7 +71,8 @@ enum MembersOnlyWall {
           const paragraphs = [...document.querySelectorAll('p')]
             .filter((p) => p.closest('main, article, [role=main]') && !p.closest('nav, footer, aside') && plain(p).length >= 80);
           const shown = paragraphs.filter(isShown);
-          const unseen = paragraphs.filter((p) => outermostHidden(p) && !isSlide(p));
+          const unseen = paragraphs.filter((p) =>
+            outermostHidden(p) && !isSlide(p) && !p.closest('[data-stower-folded=section]'));
           const hiddenAfter = (last) => unseen.filter((p) => !last || isBefore(last, p));
           const isCutShort = hiddenAfter(shown.at(-1)).length >= 3;
           const isWall = (text) => isClosed.test(text) || ((isDeclared || isCutShort) && offersMembership.test(text));

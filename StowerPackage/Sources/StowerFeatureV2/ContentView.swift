@@ -486,14 +486,10 @@ public struct AppView: View {
                     .navigationDestination(
                         item: $store.scope(\.$reader, action: \.reader)
                     ) { readerStore in
-                        // Deliberately not handed the shared `readerSession`.
-                        // Doing so was tried and made a pushed article first
-                        // appear in a stale layout (wrong font, title under
-                        // the bar) until the next interaction: the pushed
-                        // reader's first page is built before its insets and
-                        // appearance settle, and only a fresh session per
-                        // pass reloads it. Covered by ReaderChromeUITests.
-                        ReaderScreen(store: readerStore)
+                        // One session for as long as the article is open. This
+                        // runs again whenever the library changes, and a new
+                        // session would close the controls that are showing.
+                        ReaderScreen(store: readerStore, session: readerSession)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(palette.bg)
                     }

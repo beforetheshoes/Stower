@@ -51,26 +51,7 @@ struct QueuedSaveTests {
         pauses: LockIsolated<[Duration]> = LockIsolated([]),
         capture: @escaping @Sendable (URL) async throws -> IngestionResult
     ) async throws {
-        try await withDependencies {
-            $0.stowerRepository = repository
-            $0.articleSaveClient = .live
-            $0.urlIngestionClient = URLIngestionClient(ingest: capture)
-            $0.continuousClock = AnyClock(PauseRecordingClock(pauses: pauses))
-        } operation: {
-            @Dependency(\.urlIngestionClient)
-            var ingestionClient
-            @Dependency(\.pdfIngestionClient)
-            var pdfIngestionClient
-            @Dependency(\.textIngestionClient)
-            var textIngestionClient
-            try await processIngestionJobs(
-                repository: repository,
-                ingestionClient: ingestionClient,
-                pdfIngestionClient: pdfIngestionClient,
-                textIngestionClient: textIngestionClient,
-                ingestionCoordinator: IngestionCoordinator { try await $0() }
-            ) { Date(timeIntervalSince1970: 1_700_001_000) }
-        }
+        try await drainIngestionQueue(of: repository, pauses: pauses, capture: capture)
     }
 
     private func jobs() async throws -> [IngestionJobLocalTable] {
@@ -164,9 +145,10 @@ struct QueuedSaveTests {
         #expect(finished.isStarred)
         #expect(finished.lastReadBlockIndex == 4)
         #expect(try await repository.fetchLibrary(.all).map(\.id) == [existing.id])
+        #expect(finished.createdAt == existing.createdAt)
         #expect(try await Set(repository.fetchTagIDs(existing.id)) == [kept.id, added.id])
         let document = try #require(try await repository.loadReaderDocument(existing.id))
-        expectNoDifference(document.blocks, [.paragraph([.text("The captured text.")])])
+        expectNoDifference(document.blocks, [.paragraph([.text("The text of the post.")])])
     }
 
     @Test
@@ -194,14 +176,23 @@ struct QueuedSaveTests {
     }
 
     @Test
-    func savingAnOlderArticleAgainThroughTheQueueStartsItAfresh() async throws {
+    func savingAnArticleAgainThroughTheQueueLeavesItAlone() async throws {
         let item = try await repository.createItemFromIngestion(result())
         try await repository.setStarred(item.id, true)
+        try await repository.saveReadingProgress(item.id, 3)
+        let before = try await repository.loadItem(item.id)
         try await repository.enqueueIngestionJob(.url, source)
 
-        try await drain { _ in result(body: "Saved again.") }
+        try await drain { _ in
+            Issue.record("An article that is already saved is not fetched again.")
+            return result(body: "Saved again.")
+        }
 
-        #expect(try await repository.loadItem(item.id)?.isStarred == false)
+        #expect(try await repository.loadItem(item.id) == before)
+        let document = try #require(try await repository.loadReaderDocument(item.id))
+        expectNoDifference(document.blocks, [.paragraph([.text("The text of the post.")])])
+        #expect(try await jobs().map(\.status) == ["completed"])
+        #expect(try await jobs().map(\.itemID) == [item.id])
     }
 
     // MARK: - Interruptions

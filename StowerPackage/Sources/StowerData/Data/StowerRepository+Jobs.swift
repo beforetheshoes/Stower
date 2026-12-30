@@ -3,10 +3,21 @@ import Foundation
 import SQLiteData
 
 extension StowerRepository {
+    /// Queues a page, with the tag its article gets if there is one.
+    public func enqueueURL(_ url: URL, tag: String?) async throws {
+        if let tag {
+            _ = try await enqueueTaggedURL(url.absoluteString, tag)
+        } else {
+            try await enqueueIngestionJob(.url, url.absoluteString)
+        }
+    }
+
     /// Queues a job and returns its ID, or the ID of the same work already
     /// waiting in the queue.
-    static func _enqueueSave(database: any DatabaseWriter) -> @Sendable (IngestionJob.Kind, String) async throws -> UUID {
-        { (kind: IngestionJob.Kind, payload: String) async throws in
+    static func _enqueueSave(
+        database: any DatabaseWriter
+    ) -> @Sendable (IngestionJob.Kind, String, String?) async throws -> UUID {
+        { (kind: IngestionJob.Kind, payload: String, tag: String?) async throws in
             @Dependency(\.date.now)
             var now
             @Dependency(\.uuid)
@@ -29,12 +40,17 @@ extension StowerRepository {
                         .select(\.id)
                         .fetchOne(db)
                     if let existing {
+                        // It may be running already. A tag that comes too
+                        // late for its writes is added when it completes.
+                        try addTags(db, named: [tag].compactMap(\.self), toJob: existing)
                         return existing
                     }
                 }
+                var tags = [tag].compactMap(\.self)
                 if kind == .url {
                     // Saving a link again tries it again.
-                    try closeHeldSaves(db, matching: [normalizedURLKey(savedURL(fromPayload: payload))], now: now)
+                    let held = try closeHeldSaves(db, matching: [normalizedURLKey(savedURL(fromPayload: payload))], now: now)
+                    tags = merging(tags, into: held)
                 }
                 let id = uuid()
                 try IngestionJobLocalTable
@@ -44,7 +60,8 @@ extension StowerRepository {
                             kind: kind.rawValue,
                             payload: payload,
                             createdAt: now,
-                            processedAt: nil
+                            processedAt: nil,
+                            tags: tags
                         )
                     }
                     .execute(db)
@@ -164,10 +181,21 @@ extension StowerRepository {
     }
 
     static func _completeIngestionJob(
-        database: any DatabaseWriter
+        database: any DatabaseWriter,
+        scheduleSync: @escaping @Sendable () -> Void
     ) -> @Sendable (UUID, Date) async throws -> Void {
         { id, now in
-            try await database.write { db in
+            @Dependency(\.uuid)
+            var uuid
+            let addedTags = try await database.write { db in
+                // Asked for after the article was written.
+                var tags = [String]()
+                if let job = try IngestionJobLocalTable.find(id).fetchOne(db),
+                   let itemID = job.itemID,
+                   try SavedItemSyncTable.where({ $0.id.eq(itemID) && $0.deletedAt.is(nil) }).fetchCount(db) > 0 {
+                    tags = job.tags
+                    try addTags(db, named: tags, to: itemID, now: now, uuid: uuid)
+                }
                 try IngestionJobLocalTable
                     .find(id)
                     .update {
@@ -177,7 +205,9 @@ extension StowerRepository {
                         $0.lastError = nil as String?
                     }
                     .execute(db)
+                return !tags.isEmpty
             }
+            if addedTags { scheduleSync() }
         }
     }
 
