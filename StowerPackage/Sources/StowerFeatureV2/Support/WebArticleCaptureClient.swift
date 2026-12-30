@@ -263,7 +263,7 @@ final class WebArticleCaptureSession {
         let finalURL = webView.url ?? sourceURL
         let readability = try await runMozillaReadability()
         // Before anything else can arrive on the page that is not marked.
-        guard let renderedHTML = try await javascriptString("document.documentElement.outerHTML") else {
+        guard let renderedHTML = try await javascriptString(FoldedSections.openedPageJavaScript) else {
             throw URLIngestionError.noExtractableContent
         }
         let archiver = PageArchiver(webView: webView)
@@ -279,6 +279,7 @@ final class WebArticleCaptureSession {
             throw URLIngestionError.membersOnly
         }
         var pictures = [DrawnFigures.Picture]()
+        _ = try await webView.evaluateJavaScript(FoldedSections.definitionJavaScript + ";null", in: nil, contentWorld: .defaultClient)
         if let drawn = await drawnFigures.photograph(),
            let illustrated = try? await RenderedArticleExtractor.extractInBackground(
                renderedHTML: drawn.html,
@@ -367,7 +368,7 @@ final class WebArticleCaptureSession {
         // marked.
         let finding = try? await markHiddenContent()
         let shown = await extractRenderedArticle(finalURL: finalURL)
-        try? await javascriptVoid(MembersOnlyWall.forgetJavaScript)
+        await forgetMarks()
         guard let finding, finding != .undecided,
               let extraction = shown,
               extraction.plainText.count >= ReadableTextClient.minimumTextLength,
@@ -384,7 +385,7 @@ final class WebArticleCaptureSession {
     /// The article as the page shows it now, or nil when there is none yet.
     private func extractRenderedArticle(finalURL: URL) async -> RenderedArticleExtraction? {
         guard let readability = try? await runMozillaReadability(),
-              let renderedHTML = try? await javascriptString("document.documentElement.outerHTML")
+              let renderedHTML = try? await javascriptString(FoldedSections.openedPageJavaScript)
         else { return nil }
         return try? await RenderedArticleExtractor.extractInBackground(
             renderedHTML: renderedHTML,
@@ -498,7 +499,18 @@ final class WebArticleCaptureSession {
     }
 
     private func findWall() async throws -> MembersOnlyWall.Finding {
-        try await javascriptString(MembersOnlyWall.findJavaScript).flatMap(MembersOnlyWall.Finding.init) ?? .nothing
+        // Questions folded away below an article are not the rest of it.
+        try await javascriptVoid(FoldedSections.markJavaScript)
+        let finding = try await javascriptString(MembersOnlyWall.findJavaScript).flatMap(MembersOnlyWall.Finding.init) ?? .nothing
+        if finding != .nothing {
+            try await javascriptVoid(FoldedSections.forgetJavaScript)
+        }
+        return finding
+    }
+
+    private func forgetMarks() async {
+        try? await javascriptVoid(MembersOnlyWall.forgetJavaScript)
+        try? await javascriptVoid(FoldedSections.forgetJavaScript)
     }
 
     /// Waits for a site that hides the rest of an article to either show it
@@ -512,7 +524,7 @@ final class WebArticleCaptureSession {
         var hasWaited = false
         while true {
             let finding = try? await findWall()
-            try? await javascriptVoid(MembersOnlyWall.forgetJavaScript)
+            await forgetMarks()
             guard finding == .undecided else { return hasWaited && finding == .nothing }
             guard clock.now < deadline else { return false }
             hasWaited = true
@@ -527,8 +539,8 @@ final class WebArticleCaptureSession {
     /// engine — so anything a page keeps in the DOM but hides with CSS gets
     /// read as article text. Quiz widgets that stack every question and *both*
     /// the "correct" and "incorrect" explanations as `display:none` panels,
-    /// inactive tabs, collapsed accordions and off-screen menus all came
-    /// through as walls of nonsense.
+    /// inactive tabs and off-screen menus all came through as walls of
+    /// nonsense.
     ///
     /// The capture WebView does have a CSS engine, so the visibility question
     /// is answered here, where it can actually be answered, and the result is
@@ -547,6 +559,8 @@ final class WebArticleCaptureSession {
     ///     images sat inside a `display:none` wrapper. A drawing counts only
     ///     when it has labels or pictures in it, as a chart does: every closed
     ///     menu has icons.
+    ///   * A folded section of the article, which `FoldedSections` has marked,
+    ///     is kept. What is hidden inside one is still looked at.
     ///   * If marking would hide nearly all of the page's text the whole pass
     ///     is abandoned, so a page still mid-hydration is never gutted.
     private func annotateHiddenContent() async throws {
@@ -571,12 +585,12 @@ final class WebArticleCaptureSession {
                 if (el.matches(CODE) || el.closest('[data-stower-hidden]')) continue;
                 // Already inside something hidden, and counted with it.
                 if (candidates.length && candidates[candidates.length - 1].contains(el)) continue;
+                if (el.matches('[data-stower-folded]')) continue;
                 const style = window.getComputedStyle(el);
-                if (style.display !== 'none'
-                    && style.visibility !== 'hidden'
-                    && style.visibility !== 'collapse') {
-                  continue;
-                }
+                const fold = el.closest('[data-stower-folded]');
+                const isUnseen = (style.visibility === 'hidden' || style.visibility === 'collapse')
+                  && !(fold && window.getComputedStyle(fold).visibility === style.visibility);
+                if (style.display !== 'none' && !isUnseen) continue;
                 // Hidden media is usually an off-screen carousel slide, which
                 // is content worth keeping. Only hidden *text* is dropped.
                 if (el.matches(MEDIA) || el.querySelector(MEDIA)) continue;
@@ -612,29 +626,10 @@ final class WebArticleCaptureSession {
         guard let source = MozillaReadabilityResult.scriptSource() else { return nil }
         // The copy is out of reach of the page's own scripts.
         let world: WKContentWorld = page == .page ? .page : .defaultClient
-        try await webView.evaluateJavaScript(source + ";null", in: nil, contentWorld: world)
+        try await webView.evaluateJavaScript(source + ";" + FoldedSections.definitionJavaScript + ";null", in: nil, contentWorld: world)
         let script = """
             (() => {
               try {
-                // Readability scores elements by class and id, and counts
-                // "media", "meta", "scroll" and "widget" against them. Sites
-                // name their image wrappers exactly that
-                // (`figure > div.figure-media > img`), so the picture went
-                // and its caption stayed. A figure is content by definition:
-                // hide the names inside one while Readability runs, then
-                // put them back for the class-based rules downstream.
-                const clone = (globalThis.stowerFigures?.page ?? document).cloneNode(true);
-                for (const element of clone.querySelectorAll('figure, figure *')) {
-                  for (const name of ['class', 'id']) {
-                    if (!element.hasAttribute(name)) continue;
-                    element.setAttribute('data-stower-' + name, element.getAttribute(name));
-                    element.removeAttribute(name);
-                  }
-                }
-                // It also drops every button and what is hidden from screen
-                // readers. A picture in one goes through as something else,
-                // for `releasePictures` to decide about.
-                const holdsPicture = (element) => element.querySelector('img') && element.textContent.trim().length <= \(RenderedArticleExtractor.longestSlideText);
                 const rename = (element, name) => {
                   const other = (element.ownerDocument ?? document).createElement(name);
                   for (const { name, value } of [...element.attributes]) other.setAttribute(name, value);
@@ -642,16 +637,71 @@ final class WebArticleCaptureSession {
                   element.replaceWith(other);
                   return other;
                 };
-                for (const button of clone.querySelectorAll('button')) {
-                  if (holdsPicture(button)) rename(button, 'span').setAttribute('data-stower-button', '');
+                const bare = (text) => text.replace(/\\s+/g, '');
+                const read = (left) => {
+                  const clone = (globalThis.stowerFigures?.page ?? document).cloneNode(true);
+                  stowerFolds.open(clone);
+                  const folds = [...clone.querySelectorAll('[data-stower-opened]')];
+                  const words = folds.map((fold) => bare(fold.textContent));
+                  for (const index of left) folds[index].remove();
+                  // A menu can have more words than the article. Readability
+                  // then takes the whole page for it, and drops the parts of
+                  // the article that look least like one. Some sites have the
+                  // article itself in such an element.
+                  const NAVIGATION = 'nav, [role=navigation]';
+                  const proseIn = (root) => [...root.querySelectorAll('p')]
+                    .filter((p) => !p.closest('[data-stower-hidden]') && p.textContent.trim().length >= 80)
+                    .reduce((sum, p) => sum + p.textContent.trim().length, 0);
+                  const prose = proseIn(clone);
+                  if (prose) {
+                    for (const element of clone.querySelectorAll(NAVIGATION)) {
+                      if (proseIn(element) * 4 >= prose) rename(element, 'div').removeAttribute('role');
+                      else if (!element.querySelector('h1, main, article, [itemprop~=articleBody]')) element.remove();
+                    }
+                  }
+                  // Readability scores elements by class and id, and counts
+                  // "media", "meta", "scroll" and "widget" against them. Sites
+                  // name their image wrappers exactly that
+                  // (`figure > div.figure-media > img`), so the picture went
+                  // and its caption stayed. A figure is content by definition:
+                  // hide the names inside one while Readability runs, then
+                  // put them back for the class-based rules downstream.
+                  for (const element of clone.querySelectorAll('figure, figure *')) {
+                    for (const name of ['class', 'id']) {
+                      if (!element.hasAttribute(name)) continue;
+                      element.setAttribute('data-stower-' + name, element.getAttribute(name));
+                      element.removeAttribute(name);
+                    }
+                  }
+                  // It also drops every button and what is hidden from screen
+                  // readers. A picture in one goes through as something else,
+                  // for `releasePictures` to decide about.
+                  const holdsPicture = (element) => element.querySelector('img') && element.textContent.trim().length <= \(RenderedArticleExtractor.longestSlideText);
+                  for (const button of clone.querySelectorAll('button')) {
+                    if (holdsPicture(button)) rename(button, 'span').setAttribute('data-stower-button', '');
+                  }
+                  for (const element of clone.querySelectorAll('[aria-hidden="true"], [hidden]')) {
+                    if (!holdsPicture(element)) continue;
+                    element.setAttribute('data-stower-waiting', '');
+                    element.removeAttribute('aria-hidden');
+                    element.removeAttribute('hidden');
+                  }
+                  return { words, result: new Readability(clone, { keepClasses: true }).parse() };
+                };
+                // One folded section can have more words than any part of the
+                // article around it, like what is said in a video. Readability
+                // then takes it for the article.
+                const left = new Set();
+                let result;
+                while (true) {
+                  const reading = read(left);
+                  result = reading.result;
+                  const said = bare(result?.textContent ?? '');
+                  const samples = [said.slice(0, 200), said.slice(said.length / 2, said.length / 2 + 200), said.slice(-200)];
+                  const fold = said ? reading.words.findIndex((text, index) => !left.has(index) && samples.every((sample) => text.includes(sample))) : -1;
+                  if (fold < 0 || left.size >= 3) break;
+                  left.add(fold);
                 }
-                for (const element of clone.querySelectorAll('[aria-hidden="true"], [hidden]')) {
-                  if (!holdsPicture(element)) continue;
-                  element.setAttribute('data-stower-waiting', '');
-                  element.removeAttribute('aria-hidden');
-                  element.removeAttribute('hidden');
-                }
-                const result = new Readability(clone, { keepClasses: true }).parse();
                 if (!result) return null;
                 if (result.content) {
                   const holder = document.createElement('template');

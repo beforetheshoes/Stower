@@ -522,6 +522,7 @@
       for (const name of ['data-stower-drawing', 'data-stower-step']) {
         for (const el of page.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
       }
+      globalThis.stowerFolds?.open(page);
       return page.documentElement.outerHTML;
     },
   };
