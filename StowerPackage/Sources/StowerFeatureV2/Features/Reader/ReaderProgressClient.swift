@@ -36,6 +36,8 @@ public final class ReaderProgressCoordinator {
     private var continuations = [UUID: AsyncStream<ReaderProgressReport>.Continuation]()
     /// The most recent block index reported by the active page.
     public private(set) var latestBlockIndex: Int?
+    /// What covers the top and the bottom of the active page.
+    var insets = ReaderInsets.zero
 
     private init() {}
 
@@ -84,6 +86,11 @@ public final class ReaderProgressCoordinator {
         guard let currentPage else { return nil }
         return await ReaderWebPageFactory.fetchTopBlockIndex(on: currentPage)
     }
+
+    func firstPassageOnScreen(of passages: [SpeechBlock]) async -> Int? {
+        guard let currentPage else { return nil }
+        return await ReaderSpokenPassagePage.firstOnScreen(of: passages, insets: insets, on: currentPage)
+    }
 }
 
 // MARK: - Client
@@ -95,20 +102,26 @@ public struct ReaderProgressClient: Sendable {
     public var progressUpdates: @Sendable () async -> AsyncStream<ReaderProgressReport>
     /// One-shot query of the topmost visible block.
     public var topBlockIndex: @Sendable () async -> Int?
+    /// The `sequence` of the first passage that begins on screen, or nil to
+    /// read from the start.
+    public var firstPassageOnScreen: @Sendable ([SpeechBlock]) async -> Int?
 
     public init(
         progressUpdates: @escaping @Sendable () async -> AsyncStream<ReaderProgressReport>,
-        topBlockIndex: @escaping @Sendable () async -> Int?
+        topBlockIndex: @escaping @Sendable () async -> Int?,
+        firstPassageOnScreen: @escaping @Sendable ([SpeechBlock]) async -> Int? = { _ in nil }
     ) {
         self.progressUpdates = progressUpdates
         self.topBlockIndex = topBlockIndex
+        self.firstPassageOnScreen = firstPassageOnScreen
     }
 }
 
 extension ReaderProgressClient {
     public static let live = Self(
         progressUpdates: { await ReaderProgressCoordinator.shared.updates() },
-        topBlockIndex: { await ReaderProgressCoordinator.shared.topBlockIndex() }
+        topBlockIndex: { await ReaderProgressCoordinator.shared.topBlockIndex() },
+        firstPassageOnScreen: { await ReaderProgressCoordinator.shared.firstPassageOnScreen(of: $0) }
     )
 
     /// Never reports a position; the update stream finishes immediately.

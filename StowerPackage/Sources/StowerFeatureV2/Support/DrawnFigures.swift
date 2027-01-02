@@ -219,12 +219,17 @@ final class DrawnFigures {
     /// Lets the page draw for at least `duration`, and until its animations
     /// have ended. The waiting is done here since WebKit slows the timers
     /// of a page that is not on a screen to one tick a second.
+    ///
+    /// A chart can need several frames before there is anything to see. On a
+    /// busy device each takes longer, so the page gets as many as it would
+    /// have had otherwise, and not only the time.
     private func advance(for duration: Duration, rounds: Int = 12) async {
+        let pause = Duration.milliseconds(30)
         let end = ContinuousClock.now.advanced(by: duration)
-        for _ in 0..<rounds {
-            try? await Task.sleep(for: .milliseconds(30))
+        for round in 1...rounds {
+            try? await Task.sleep(for: pause)
             let isMoving = await call("advance()") as? Bool ?? false
-            if !isMoving, ContinuousClock.now >= end {
+            if !isMoving, pause * round >= duration, ContinuousClock.now >= end {
                 return
             }
         }

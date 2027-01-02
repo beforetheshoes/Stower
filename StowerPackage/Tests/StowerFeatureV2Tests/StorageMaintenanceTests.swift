@@ -97,6 +97,55 @@ struct StorageMaintenanceTests {
         #expect(survivors == [keeper])
     }
 
+    enum CompactingStage: CaseIterable {
+        case start
+        /// The new copy is on its way into the library file, which is where
+        /// iOS ended the app.
+        case replacingTheFile
+    }
+
+    @Test(arguments: CompactingStage.allCases)
+    func compactingThatIsCutShortLeavesTheLibraryIntact(at stage: CompactingStage) async throws {
+        let database = try StowerDatabase.makeDatabase()
+        let repository = StowerRepository.live(database: database, cloudSyncClient: .noop)
+        let client = StorageMaintenanceClient.live(database: database)
+        let item = try await repository.createItemFromIngestion(.sharedText("Bulky"))
+        try await database.write { db in
+            for index in 0..<40 {
+                try SavedImageAssetLocalTable.insert {
+                    SavedImageAssetLocalTable(
+                        id: UUID(),
+                        itemID: item.id,
+                        imageData: Data(repeating: UInt8(index), count: 1024 * 1024)
+                    )
+                }
+                .execute(db)
+            }
+            try db.execute(sql: #"DELETE FROM "savedImageAssetLocalTables" WHERE rowid % 4 = 0"#)
+        }
+        try await client.checkpoint()
+        let before = try await database.read { db in try SavedImageAssetLocalTable.order(by: \.id).fetchAll(db) }
+
+        let compacting = Task { try await client.vacuum() }
+        if stage == .replacingTheFile {
+            let log = URL(fileURLWithPath: database.path + "-wal")
+            // The log keeps its size once compacting has written to it.
+            while try (FileManager.default.attributesOfItem(atPath: log.path)[.size] as? Int ?? 0) < 1024 * 1024 {
+                await Task.yield()
+            }
+        }
+        compacting.cancel()
+        _ = await compacting.result
+
+        let check = try await database.read { db in try String.fetchAll(db, sql: "PRAGMA integrity_check") }
+        #expect(check == ["ok"])
+        let after = try await database.read { db in try SavedImageAssetLocalTable.order(by: \.id).fetchAll(db) }
+        #expect(after == before)
+        // Nothing holds the library any more, and the next try works.
+        try await client.vacuum()
+        #expect(try await client.databaseStats().freelistCount == 0)
+    }
+
     @Test
     func activeJobPayloadPaths_includesOnlyRetryableFileJobs() async throws {
         let database = try StowerDatabase.makeDatabase()

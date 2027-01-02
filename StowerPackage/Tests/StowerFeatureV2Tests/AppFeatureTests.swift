@@ -778,30 +778,6 @@ struct AppFeatureTests {
 
     // MARK: - Background suspension
 
-    /// Stubs the startup pipeline so the tests can count and gate its
-    /// database steps without a real CloudKit engine.
-    private func prepareStartupStubs(_ dependencies: inout DependencyValues) {
-        dependencies.cloudSyncClient = CloudSyncClient(
-            start: {},
-            sendChanges: {},
-            scheduleSendChanges: {},
-            statusStream: { AsyncStream { $0.finish() } }
-        )
-        dependencies.stowerRepository.claimNextIngestionJob = { _ in nil }
-        dependencies.stowerRepository.fetchFailedIngestionJobs = { [] }
-        dependencies.stowerRepository.purgeOldTrash = { [] }
-        dependencies.stowerRepository.reconcileOrphanedTagAssignments = { 0 }
-        dependencies.stowerRepository.backfillTextSyncTable = { 0 }
-        dependencies.stowerRepository.enqueueHydrationJobsForMissingContent = { 0 }
-        dependencies.stowerRepository.loadSettings = {
-            ImageDownloadSettings(globalAutoDownload: true, askForNewSources: false)
-        }
-        dependencies.continuousClock = ImmediateClock()
-        dependencies.date.now = Date(timeIntervalSince1970: 1000)
-        dependencies.uuid = .incrementing
-        dependencies.syncDiagnosticsClient = .noop
-    }
-
     @Test
     func backgroundingBeforeSyncSettlesDefersStartupMaintenanceToActivation() async {
         // The TestFlight 0xDEAD10CC: sync start was still awaiting the

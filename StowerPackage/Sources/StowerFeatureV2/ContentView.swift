@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import SQLiteData
 import StowerData
 import SwiftUI
 
@@ -6,6 +7,8 @@ public struct ContentView: View {
     let store: StoreOf<AppFeature>
     @Environment(\.scenePhase)
     private var scenePhase
+    @Dependency(\.defaultDatabase)
+    private var database
 
     public init(store: StoreOf<AppFeature>) {
         self.store = store
@@ -13,7 +16,17 @@ public struct ContentView: View {
 
     public var body: some View {
         AppView(store: store)
-            .task { store.send(.onAppear) }
+            .task {
+                #if os(iOS)
+                // iOS also starts Stower in the background, and then
+                // `scenePhase` is there from the beginning and does not
+                // change until Stower is opened.
+                if UIApplication.shared.applicationState == .background {
+                    enterBackground()
+                }
+                #endif
+                store.send(.onAppear)
+            }
             .task {
                 // After launch has settled, so it does not compete with it.
                 try? await Task.sleep(for: .seconds(1))
@@ -33,10 +46,7 @@ public struct ContentView: View {
                     // suspension leaves WAL reads and deferred transactions
                     // running, and a startup scan mid-flight is exactly what a
                     // second TestFlight termination caught.
-                    if DatabaseSuspensionObserver.isSupported {
-                        store.send(.sceneDidEnterBackground)
-                    }
-                    DatabaseSuspensionObserver.suspend()
+                    enterBackground()
                     ReaderPagePool.shared.drain()
                 case .active:
                     DatabaseSuspensionObserver.resume()
@@ -54,6 +64,12 @@ public struct ContentView: View {
                     break
                 }
             }
+    }
+
+    private func enterBackground() {
+        guard DatabaseSuspensionObserver.isSupported else { return }
+        store.send(.sceneDidEnterBackground)
+        DatabaseSuspensionObserver.suspend(database)
     }
 }
 
@@ -187,7 +203,9 @@ public struct AppView: View {
             .environment(\.flexokiPalette, palette)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    if !store.failedImports.isEmpty {
+                    // It would cover the controls for what is being read, and
+                    // nothing in it is lost by waiting until they are gone.
+                    if !store.failedImports.isEmpty, readerSession.listenBarHeight == 0 {
                         importFailureNotice(imports: store.failedImports, palette: palette)
                     }
                     if let message = store.startupErrorMessage {
@@ -224,7 +242,7 @@ public struct AppView: View {
                 .frame(maxWidth: 480)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.bottom, 8 + readerSession.listenBarHeight)
                 .animation(.snappy(duration: 0.3), value: store.pendingSaveCount)
                 .animation(.snappy(duration: 0.3), value: store.library.isImportingFile)
                 .animation(.snappy(duration: 0.3), value: store.recentlyCompletedItem?.id)

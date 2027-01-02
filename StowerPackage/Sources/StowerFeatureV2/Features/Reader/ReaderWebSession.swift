@@ -1,3 +1,4 @@
+import CoreGraphics
 import Observation
 
 /// Owns reader controls that should remain stable across transient SwiftUI updates.
@@ -13,6 +14,9 @@ public final class ReaderWebSession {
     var isFindNavigatorPresented = false
     var isListenPanelPresented = false
     var isPDFViewerPresented = false
+    /// How much of the page the Listen controls cover, or zero without them.
+    /// The app's own notices, which are outside the reader, stay above them.
+    var listenBarHeight: CGFloat = 0
 
     public init() {}
 
@@ -22,5 +26,6 @@ public final class ReaderWebSession {
         isFindNavigatorPresented = false
         isListenPanelPresented = false
         isPDFViewerPresented = false
+        listenBarHeight = 0
     }
 }

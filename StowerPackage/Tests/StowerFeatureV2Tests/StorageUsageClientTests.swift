@@ -1,5 +1,6 @@
 import Dependencies
 import Foundation
+import GRDB
 @testable import StowerData
 @testable import StowerFeature
 import Testing
@@ -187,5 +188,39 @@ struct StorageUsageClientTests {
         #expect(!FileManager.default.fileExists(atPath: legacy.path))
         #expect(!FileManager.default.fileExists(atPath: legacy.path + ".wal"))
         #expect(report.freedBytes >= 1024)
+    }
+
+    @Test
+    func compactingCutShortByTheBackgroundIsNotFinished() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.scratch) }
+        let report = try await withDependencies {
+            $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+            $0.storageMaintenanceClient = .noop
+            $0.storageMaintenanceClient.vacuum = {
+                throw DatabaseError(resultCode: .SQLITE_INTERRUPT, message: "Database is suspended")
+            }
+        } operation: {
+            try await fixture.client.runMaintenance(.userReclaim)
+        }
+        #expect(!report.isFinished)
+    }
+
+    @Test
+    func storageWorkThatWasCancelledIsNotFinished() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.scratch) }
+        await #expect(throws: CancellationError.self) {
+            try await withDependencies {
+                $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+                $0.storageMaintenanceClient = .noop
+                $0.storageMaintenanceClient.sweepOrphanedSyncRows = {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw CancellationError()
+                }
+            } operation: {
+                try await fixture.client.runMaintenance(.periodic)
+            }
+        }
     }
 }
