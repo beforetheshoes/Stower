@@ -51,7 +51,7 @@ struct LibraryRowLineView: View {
                     .accessibilityHidden(true)
             }
             Text(text)
-                .lineLimit(2)
+                .lineLimit(3)
         }
         .font(.subheadline)
         .foregroundStyle(palette.tx2)

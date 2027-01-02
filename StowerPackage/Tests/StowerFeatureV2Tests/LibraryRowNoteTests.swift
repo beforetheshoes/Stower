@@ -3,6 +3,7 @@ import Foundation
 import SQLiteData
 @testable import StowerData
 @testable import StowerFeature
+import SwiftUI
 import Testing
 
 @Suite(.dependencies { $0.controlRepositoryWrites() })
@@ -123,4 +124,26 @@ struct LibraryRowNoteTests {
         #expect(LibraryRowLine(item: SavedItem(title: "One", content: "", excerpt: trimmed), note: nil) == nil)
         #expect(LibraryRowLine(item: SavedItem(title: "One", content: ""), note: nil) == nil)
     }
+
+    #if os(macOS)
+    /// A brief's point is often a little too long for two lines.
+    @Test(arguments: LibraryDisplayStyle.allCases, [true, false])
+    @MainActor
+    func theLineHasRoomForThreeLinesOfText(displayStyle: LibraryDisplayStyle, isBrief: Bool) {
+        func height(lines: Int) -> CGFloat {
+            let text = (1...lines).map { "Line \($0)" }.joined(separator: "\n")
+            let row = LibraryItemRow(
+                item: SavedItem(title: "One", content: "", excerpt: isBrief ? nil : text),
+                query: "",
+                tags: [],
+                displayStyle: displayStyle,
+                note: isBrief ? LibraryRowNote(point: text) : nil
+            )
+            return NSHostingController(rootView: row).sizeThatFits(in: CGSize(width: 360, height: 1000)).height
+        }
+        // A text that is cut off can come out a point lower.
+        #expect(height(lines: 3) > height(lines: 2) + 5)
+        #expect(height(lines: 4) <= height(lines: 3))
+    }
+    #endif
 }
