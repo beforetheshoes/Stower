@@ -47,14 +47,14 @@ struct BriefNumbers {
         }
     }
 
-    private static let scales: [String: Decimal] = Dictionary(
+    static let scales: [String: Decimal] = Dictionary(
         uniqueKeysWithValues: zip(
             ["hundred", "thousand", "million", "billion", "trillion", "k", "m", "mn", "b", "bn", "tn"],
             [100, 1e3, 1e6, 1e9, 1e12, 1e3, 1e6, 1e6, 1e9, 1e9, 1e12]
         )
     )
 
-    private static func matches(of pattern: String, in text: String) -> [[String]] {
+    static func matches(of pattern: String, in text: String) -> [[String]] {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).map { match in
             (0..<match.numberOfRanges).map { index in
@@ -91,7 +91,7 @@ struct BriefNumbers {
 
     /// Lowercases, drops thousands separators and writes number words as
     /// digits, so that one pattern can read all of them.
-    private static func normalized(_ text: String, readsLoneOne: Bool) -> String {
+    static func normalized(_ text: String, readsLoneOne: Bool) -> String {
         var text = text.lowercased()
         for (symbol, fraction) in ["½": " 1/2", "¼": " 1/4", "¾": " 3/4", "⅓": " 1/3", "⅔": " 2/3"] {
             text = text.replacingOccurrences(of: symbol, with: fraction)

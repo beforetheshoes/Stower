@@ -56,7 +56,7 @@ private struct GuidedBrief {
     @Guide(
         description: """
             One sentence of at most 30 words with the most important thing the article says. For a how-to: \
-            what it makes and how long it takes, not the steps
+            only what the reader can make or do, not the steps or times
             """
     )
     var point: String
@@ -81,7 +81,8 @@ extension BriefModel {
         - news: what happened.
         - argument, where the author gives an opinion or judgment of their own: what the author argues, \
         naming the author.
-        - how-to, such as a recipe: what the reader can make or do, and how long it takes. No steps or amounts.
+        - how-to, such as a recipe: what the reader can make or do. Give a time only if the article states \
+        the total time. No steps or amounts.
         - story or explainer: what was found or explained.
 
         The author wrote the article. Do not credit the author with what other people in it did, \

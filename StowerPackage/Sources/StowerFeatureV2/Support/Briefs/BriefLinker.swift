@@ -41,7 +41,7 @@ enum BriefLinker {
         }
     }
 
-    private static func words(in text: String) -> Set<String> {
+    static func words(in text: String) -> Set<String> {
         Set(
             text.lowercased()
                 .replacingOccurrences(of: "’", with: "'")

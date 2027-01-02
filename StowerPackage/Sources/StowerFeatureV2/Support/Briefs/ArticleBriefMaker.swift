@@ -86,8 +86,8 @@ extension ArticleBriefRequest {
     /// The model often takes a recipe for an explainer and lists the
     /// ingredients as its point.
     static let recipeNote = """
-        This is a recipe, so its kind is how-to. Begin the point with the name of what it makes, and say how long \
-        it takes. Leave steps and amounts out of the point.
+        This is a recipe, so its kind is how-to. Say in the point what it makes and what is special about it. \
+        Leave steps, amounts and times out of the point.
         """
 
     private var isRecipe: Bool {
@@ -145,6 +145,8 @@ struct ArticleBriefMaker: Sendable {
     private static let enoughTakeaways = 3
     /// Notes on a very long text may need shortening themselves.
     private static let noteRounds = 3
+    /// Asked for once a number in the point has been used wrongly.
+    static let withoutNumbers = "Leave numbers and lengths of time out of the point."
 
     let model: BriefModel
 
@@ -172,9 +174,12 @@ struct ArticleBriefMaker: Sendable {
     // MARK: - Writing
 
     private func write(from prompt: String, about request: ArticleBriefRequest) async throws -> ArticleBrief {
-        let numbers = BriefNumbers(request.checkedText)
+        let facts = BriefFacts(article: request.checkedText, title: request.title, author: request.author)
+        var prompt = prompt
         var usesGuided = true
+        var usesNumbers = true
         var best: ArticleBrief?
+        var withoutNumber: ArticleBrief?
         for _ in 0..<Self.attempts {
             try Task.checkCancellation()
             var draft: ArticleBrief?
@@ -193,22 +198,30 @@ struct ArticleBriefMaker: Sendable {
                     draft = nil
                 }
             }
-            if let draft, let brief = Self.checked(draft, against: numbers) {
-                guard brief.takeaways.count < Self.enoughTakeaways else { return brief }
-                if brief.takeaways.count > best?.takeaways.count ?? 0 { best = brief }
+            guard var brief = draft else { continue }
+            brief.takeaways = brief.takeaways.filter(facts.supports)
+            guard !brief.takeaways.isEmpty else { continue }
+            guard Self.isSound(brief.point, of: brief.kind, facts) else {
+                if usesNumbers { prompt += "\n\n" + Self.withoutNumbers }
+                usesNumbers = false
+                if let point = BriefFacts.withoutClosingNumber(brief.point), Self.isSound(point, of: brief.kind, facts) {
+                    brief.point = point
+                    withoutNumber = brief
+                }
+                continue
             }
+            guard brief.takeaways.count < Self.enoughTakeaways else { return brief }
+            if brief.takeaways.count > best?.takeaways.count ?? 0 { best = brief }
         }
-        guard let best else { throw BriefModelError.noUsableBrief }
-        return best
+        guard let brief = best ?? withoutNumber else { throw BriefModelError.noUsableBrief }
+        return brief
     }
 
-    /// The brief without the takeaways whose numbers are not in the article,
-    /// or nil if the point has one or nothing is left to take away.
-    private static func checked(_ draft: ArticleBrief, against numbers: BriefNumbers) -> ArticleBrief? {
-        guard numbers.supports(draft.point) else { return nil }
-        var brief = draft
-        brief.takeaways = draft.takeaways.filter(numbers.supports)
-        return brief.takeaways.isEmpty ? nil : brief
+    /// The point is what an article is chosen by, so a number in it has to be
+    /// used as the article uses it, and a how-to must not pass off the time
+    /// of one step as the time of the whole.
+    private static func isSound(_ point: String, of kind: ArticleBrief.Kind?, _ facts: BriefFacts) -> Bool {
+        facts.supports(point) && !(kind == .howTo && facts.givesPartialTime(point))
     }
 
     // MARK: - Long articles

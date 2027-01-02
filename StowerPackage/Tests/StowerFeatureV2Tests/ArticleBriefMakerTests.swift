@@ -129,6 +129,43 @@ struct ArticleBriefMakerTests {
         #expect(calls.value == 2)
     }
 
+    /// 1,200 is in the article, but it is not how many lenses there were.
+    @Test
+    func aNumberUsedForSomethingElseIsRetriedAndThenLeftOut() async throws {
+        let prompts = LockIsolated([String]())
+        let maker = ArticleBriefMaker(
+            model: .stub { prompt in
+                prompts.withValue { $0.append(prompt) }
+                var draft = Self.good
+                draft.point = "Mara Voss repaired the harbor light's lens for 1,200 people."
+                draft.takeaways.append("Mara Voss repaired lenses for 1,200 winters.")
+                return draft
+            }
+        )
+        let brief = try await maker.make(request())
+        #expect(brief.point == "Mara Voss repaired the harbor light's lens.")
+        #expect(brief.takeaways == Self.good.takeaways)
+        #expect(prompts.value.count == 2)
+        #expect(prompts.value[1].hasSuffix(ArticleBriefMaker.withoutNumbers))
+    }
+
+    @Test
+    func theTimeOfOneStepIsLeftOutOfAHowTo() async throws {
+        let article = "Let the dough rise for 2 hours. Shape the crusty bread and bake it for 30 minutes."
+        let maker = ArticleBriefMaker(
+            model: .stub { _ in
+                ArticleBrief(
+                    point: "You can make crusty bread at home in 30 minutes.",
+                    takeaways: ["Let the dough rise for 2 hours.", "Shape the bread.", "Bake the bread for 30 minutes."],
+                    kind: .howTo
+                )
+            }
+        )
+        let brief = try await maker.make(request(article))
+        #expect(brief.point == "You can make crusty bread at home.")
+        #expect(brief.takeaways.count == 3)
+    }
+
     @Test
     func aLongArticleIsMadeFromPointsOfEachPart() async throws {
         let long = (1...40).map { "Paragraph \($0). \(Self.article)" }.joined(separator: "\n\n")
