@@ -29,7 +29,7 @@ public struct ArticleTopics: Equatable, Sendable {
 
     /// Two articles have to be this alike to be called related. Chosen on
     /// sample articles: see `RelatedArticlesModelTests`.
-    static let relatedLikeness: Float = 1.1
+    static let relatedLikeness: Float = 1.2
 
     /// How alike two articles are. Zero when either cannot be compared, as
     /// sharing a subject alone says too little.
