@@ -50,10 +50,13 @@ public struct StorageSnapshot: Equatable, Sendable {
 public struct MaintenanceReport: Equatable, Sendable {
     public var freedBytes: Int = 0
     public var steps = [String]()
+    /// False when Stower left the screen before the library was compacted.
+    public var isFinished: Bool
 
-    public init(freedBytes: Int = 0, steps: [String] = []) {
+    public init(freedBytes: Int = 0, steps: [String] = [], isFinished: Bool = true) {
         self.freedBytes = freedBytes
         self.steps = steps
+        self.isFinished = isFinished
     }
 }
 
@@ -277,6 +280,7 @@ actor StorageScanActor {
             } catch let error where error.isDatabaseSuspension {
                 // The app was suspended mid-maintenance; the vacuum retries on
                 // a future pass. Never fail the whole report over it.
+                report.isFinished = false
                 kStorageLogger.info("VACUUM skipped: database suspended")
             } catch let StorageMaintenanceError.insufficientDiskSpace(required, available) {
                 kStorageLogger.warning("VACUUM skipped: needs \(required) bytes, only \(available) free")
@@ -284,6 +288,8 @@ actor StorageScanActor {
         }
 
         cached = nil
+        // The sweeps above carry on past an error, this one included.
+        try Task.checkCancellation()
         return report
     }
 

@@ -25,7 +25,9 @@ private enum AppIntentIngestionClientKey: DependencyKey {
             }
             @Dependency(\.stowerRepository)
             var repository
-            try await repository.enqueueURL(url, tag: tag)
+            try await DatabaseSuspensionObserver.withDatabaseAvailable {
+                try await repository.enqueueURL(url, tag: tag)
+            }
         },
         enqueueText: { text in
             try prepareDependencies {
@@ -36,7 +38,9 @@ private enum AppIntentIngestionClientKey: DependencyKey {
             let payload = try QueuedTextPayloadCodec.encode(
                 QueuedTextPayload(content: text, mode: .auto)
             )
-            try await repository.enqueueIngestionJob(.text, payload)
+            try await DatabaseSuspensionObserver.withDatabaseAvailable {
+                try await repository.enqueueIngestionJob(.text, payload)
+            }
         }
     )
 

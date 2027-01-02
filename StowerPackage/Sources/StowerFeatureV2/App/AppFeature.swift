@@ -6,6 +6,11 @@ import SQLiteData
 public struct AppFeature {
     public init() {}
 
+    enum EarlyArrival: Equatable {
+        case link(URL, tag: String?)
+        case file(URL)
+    }
+
     @ObservableState
     public struct State: Equatable {
         public var sidebar = SidebarFeature.State()
@@ -27,6 +32,12 @@ public struct AppFeature {
         /// Startup's database maintenance was cancelled, refused, or skipped
         /// because the app was in the background. The next activation runs it.
         public var startupMaintenancePending = false
+        /// iOS started Stower in the background. Startup waits until it is
+        /// opened.
+        var startupPending = false
+        /// Links and files handed to Stower before it was active, when the
+        /// library cannot be written to yet. The activation takes them on.
+        var arrivedEarly = [EarlyArrival]()
         /// When this run of the app first appeared.
         var launchedAt: Date?
         public var ingestion = IngestionFeature.State()
@@ -299,6 +310,12 @@ public struct AppFeature {
                     return .none
                 }
                 state.launchedAt = state.launchedAt ?? date.now
+                // iOS starts Stower in the background too, for a change in
+                // iCloud for one, and can suspend it at any moment after.
+                guard !state.isSceneInBackground else {
+                    state.startupPending = true
+                    return .none
+                }
                 let cloudSyncClient = self.cloudSyncClient
                 let repository = self.repository
                 let ingestionClient = self.ingestionClient
@@ -495,11 +512,26 @@ public struct AppFeature {
                 // the two drains, so overlapping is safe.
                 state.isSceneInBackground = false
                 var effects: [EffectOf<Self>] = [.send(.ingestion(.drainRequested))]
+                if state.startupPending {
+                    state.startupPending = false
+                    // Startup includes the maintenance.
+                    state.startupMaintenancePending = false
+                    effects.append(.send(.onAppear))
+                }
                 // Anything the background transition cut short runs now.
                 if state.startupMaintenancePending {
                     state.startupMaintenancePending = false
                     effects.append(startupMaintenance(state: state))
                 }
+                effects += state.arrivedEarly.map { arrival in
+                    switch arrival {
+                    case let .link(url, tag):
+                        .send(.browserExtensionURLReceived(url, tag: tag))
+                    case .file(let url):
+                        .send(.fileOpened(url))
+                    }
+                }
+                state.arrivedEarly = []
                 // The link can arrive just before the activation, while the
                 // database is still suspended.
                 if let jobID = state.sharedSaveToOpen {
@@ -513,6 +545,10 @@ public struct AppFeature {
                 return .merge(effects)
 
             case let .browserExtensionURLReceived(url, tag):
+                guard !state.isSceneInBackground else {
+                    state.arrivedEarly.append(.link(url, tag: tag))
+                    return .none
+                }
                 return .send(.library(.saveExternalURL(url, tag: tag)))
 
             case .sharedSaveOpened(let jobID):
@@ -553,6 +589,10 @@ public struct AppFeature {
                 }
 
             case .fileOpened(let url):
+                guard !state.isSceneInBackground else {
+                    state.arrivedEarly.append(.file(url))
+                    return .none
+                }
                 return .run { send in
                     do {
                         let file = try IncomingFile.stage(url)
