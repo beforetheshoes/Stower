@@ -27,6 +27,9 @@ public struct AppFeature {
         /// Startup's database maintenance was cancelled, refused, or skipped
         /// because the app was in the background. The next activation runs it.
         public var startupMaintenancePending = false
+        /// iOS started Stower in the background. Startup waits until it is
+        /// opened.
+        var startupPending = false
         /// When this run of the app first appeared.
         var launchedAt: Date?
         public var ingestion = IngestionFeature.State()
@@ -299,6 +302,12 @@ public struct AppFeature {
                     return .none
                 }
                 state.launchedAt = state.launchedAt ?? date.now
+                // iOS starts Stower in the background too, for a change in
+                // iCloud for one, and can suspend it at any moment after.
+                guard !state.isSceneInBackground else {
+                    state.startupPending = true
+                    return .none
+                }
                 let cloudSyncClient = self.cloudSyncClient
                 let repository = self.repository
                 let ingestionClient = self.ingestionClient
@@ -495,6 +504,12 @@ public struct AppFeature {
                 // the two drains, so overlapping is safe.
                 state.isSceneInBackground = false
                 var effects: [EffectOf<Self>] = [.send(.ingestion(.drainRequested))]
+                if state.startupPending {
+                    state.startupPending = false
+                    // Startup includes the maintenance.
+                    state.startupMaintenancePending = false
+                    effects.append(.send(.onAppear))
+                }
                 // Anything the background transition cut short runs now.
                 if state.startupMaintenancePending {
                     state.startupMaintenancePending = false
