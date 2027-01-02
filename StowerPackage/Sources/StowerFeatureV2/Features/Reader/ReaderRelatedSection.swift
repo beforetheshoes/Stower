@@ -55,7 +55,7 @@ enum ReaderRelatedSection {
         if (old) { old.remove(); }
         var home = document.getElementById('stower-reader-document') || document.querySelector('.stower-article');
         if (!home || rows.length === 0) { return; }
-        var section = document.createElement('nav');
+        var section = document.createElement('section');
         section.id = '\(elementID)';
         section.setAttribute('aria-label', 'Related in your Library');
         var style = document.createElement('style');

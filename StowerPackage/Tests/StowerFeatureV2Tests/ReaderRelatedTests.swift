@@ -39,7 +39,15 @@ struct ReaderRelatedTests {
         }
         await ReaderWebPageFactory.installReaderRuntime(on: page)
         await ReaderWebPageFactory.installProgressReporter(on: page)
+        // The reader's own style, which hides a site's menus.
+        await ReaderWebPageFactory.updateCSS(ReaderAppearanceSettings().readerCSS(pageWidth: 800), on: page)
         return page
+    }
+
+    /// How far the page scrolls.
+    private func endOfPage(_ page: WebPage) async throws -> Double {
+        let end = try await page.callJavaScript("return document.documentElement.scrollHeight - innerHeight;")
+        return try #require(end as? Double)
     }
 
     private func waitUntil(_ condition: () async throws -> Bool) async throws -> Bool {
@@ -60,7 +68,7 @@ struct ReaderRelatedTests {
         // Shown again, it replaces itself.
         await ReaderRelatedSection.show(Self.articles, on: page)
         let titles = try await page.callJavaScript("""
-            return [...document.querySelectorAll('nav .title')].map((title) => title.textContent);
+            return [...document.querySelectorAll('#stower-related .title')].map((title) => title.textContent);
             """) as? [String]
         #expect(titles == ["Comets & <b>dust</b>", "The Moon"])
         let isLast = try await page.callJavaScript("""
@@ -68,12 +76,17 @@ struct ReaderRelatedTests {
             return list.id === 'stower-related' && !list.querySelector('[data-block-index]') && !list.dataset.blockIndex;
             """) as? Bool
         #expect(isLast == true)
+        let hidden = try await page.callJavaScript("""
+            return [...document.querySelectorAll('#stower-related, #stower-related :is(h2, a, span)')]
+                .filter((part) => part.getBoundingClientRect().height === 0).length;
+            """) as? Int
+        #expect(hidden == 0)
 
-        _ = try await page.callJavaScript("document.querySelector('nav a').click();")
+        _ = try await page.callJavaScript("document.querySelector('#stower-related a').click();")
         #expect(try await waitUntil { opened.value == [UUID(1)] })
 
         await ReaderRelatedSection.show([], on: page)
-        #expect(try await page.callJavaScript("return document.querySelectorAll('nav').length;") as? Int == 0)
+        #expect(try await page.callJavaScript("return document.querySelectorAll('#stower-related').length;") as? Int == 0)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -81,12 +94,10 @@ struct ReaderRelatedTests {
         let reports = LockIsolated([Double]())
         let page = try await page(reports, opened: LockIsolated([]))
         let many = (1...12).map { RelatedArticle(id: UUID($0), title: "Article \($0)", point: "A point.") }
+        let end = try await endOfPage(page)
         await ReaderRelatedSection.show(many, on: page)
-        // The last block's end at the bottom of the window.
-        _ = try await page.callJavaScript("""
-            var end = document.querySelector('[data-block-index="9"]').getBoundingClientRect().bottom;
-            window.scrollTo(0, end - innerHeight);
-            """)
+        #expect(try await endOfPage(page) > end + 600)
+        _ = try await page.callJavaScript("window.scrollTo(0, end);", arguments: ["end": end])
         #expect(try await waitUntil { reports.value.last == 1 })
     }
 
@@ -99,13 +110,11 @@ struct ReaderRelatedTests {
         let passages = (0..<10).map { SpeechBlock(index: $0, kind: .paragraph, text: "Block \($0)") }
             + [SpeechBlock(index: 10, kind: .paragraph, text: missing)]
         let many = (1...12).map { RelatedArticle(id: UUID($0), title: "Article \($0)", point: missing) }
+        let end = try await endOfPage(page)
         await ReaderRelatedSection.show(many, on: page)
 
-        // The last block fills the window: there is nothing left to read.
-        _ = try await page.callJavaScript("""
-            var end = document.querySelector('[data-block-index="9"]').getBoundingClientRect().bottom;
-            window.scrollTo(0, end - innerHeight);
-            """)
+        // Where the article alone would end, there is nothing left to read.
+        _ = try await page.callJavaScript("window.scrollTo(0, end);", arguments: ["end": end])
         #expect(await ReaderSpokenPassagePage.firstOnScreen(of: passages, insets: .zero, on: page) == nil)
 
         for sequence in [9, 10] {

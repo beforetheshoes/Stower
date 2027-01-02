@@ -59,6 +59,8 @@ struct LibraryShelfView: View {
             .frame(width: cardWidth, alignment: .topLeading)
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .background(palette.bg2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // The list has the cards' color on iPad and the Mac.
+            .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.ui) }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
