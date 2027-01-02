@@ -160,6 +160,9 @@ struct BriefFactsTests {
         ("You can bake 2 loaves from one bowl.", Self.bread),
         ("You can bake a crusty loaf in 5 hours.", Self.bread + "\n\nTotal time\n5 hours"),
         ("You can bake a crusty loaf in 5 hours.", Self.bread + "\n\nFrom start to finish it takes five hours."),
+        // How long it keeps is no time to set aside.
+        ("You can make pickles that keep for three weeks in the fridge.", "They keep for three weeks in the fridge."),
+        ("Re-cane a chair so the seat lasts about 15 years.", "A well-laid seat lasts about 15 years."),
         ("The soup is ready in 40 minutes.", "Chop for 10 minutes. The soup is ready in 40 minutes."),
     ])
     func aStatedTotalIsKept(point: String, article: String) {

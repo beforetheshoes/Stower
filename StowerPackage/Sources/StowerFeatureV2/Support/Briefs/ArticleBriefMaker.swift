@@ -141,6 +141,8 @@ struct BriefModel: Sendable {
 /// comes back is checked in code before it counts.
 struct ArticleBriefMaker: Sendable {
     private static let attempts = 2
+    /// When no point held up, but the rest of the brief did.
+    private static let attemptsForPoint = 3
     /// With fewer, another attempt may do better.
     private static let enoughTakeaways = 3
     /// Notes on a very long text may need shortening themselves.
@@ -180,7 +182,8 @@ struct ArticleBriefMaker: Sendable {
         var usesNumbers = true
         var best: ArticleBrief?
         var withoutNumber: ArticleBrief?
-        for _ in 0..<Self.attempts {
+        for attempt in 0..<Self.attemptsForPoint {
+            guard attempt < Self.attempts || (!usesNumbers && best == nil && withoutNumber == nil) else { break }
             try Task.checkCancellation()
             var draft: ArticleBrief?
             if usesGuided {

@@ -115,7 +115,7 @@ struct ArticleBriefMakerTests {
     }
 
     @Test
-    func aSecondInventedNumberInThePointGivesUp() async {
+    func aThirdInventedNumberInThePointGivesUp() async {
         let calls = LockIsolated(0)
         let maker = ArticleBriefMaker(
             model: .stub { _ in
@@ -126,7 +126,7 @@ struct ArticleBriefMakerTests {
             }
         )
         await #expect(throws: BriefModelError.noUsableBrief) { try await maker.make(request()) }
-        #expect(calls.value == 2)
+        #expect(calls.value == 3)
     }
 
     /// 1,200 is in the article, but it is not how many lenses there were.
@@ -147,6 +147,18 @@ struct ArticleBriefMakerTests {
         #expect(brief.takeaways == Self.good.takeaways)
         #expect(prompts.value.count == 2)
         #expect(prompts.value[1].hasSuffix(ArticleBriefMaker.withoutNumbers))
+    }
+
+    @Test
+    func aPointThatNeverHoldsUpGetsOneMoreTry() async throws {
+        let points = LockIsolated(["Mara Voss repaired 1,200 lenses and sailed.", "Voss repaired 1,200 lenses, then sailed."])
+        let maker = ArticleBriefMaker(
+            model: .stub { _ in
+                let point = points.withValue { $0.isEmpty ? Self.good.point : $0.removeFirst() }
+                return ArticleBrief(point: point, takeaways: Self.good.takeaways, kind: Self.good.kind)
+            }
+        )
+        #expect(try await maker.make(request()) == Self.good)
     }
 
     @Test

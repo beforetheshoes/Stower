@@ -179,6 +179,9 @@ struct BriefFacts {
     /// Whether a how-to's point gives a length of time that the article does
     /// not call the total. The time of one step is no use for deciding.
     func givesPartialTime(_ point: String) -> Bool {
+        // How long it keeps is no time to set aside.
+        let keeps = #"\b(?:keep|last|stay|freeze|store)s?\b(?:\s+\S+){0,4}?\s+(?:days?|weeks?|months?|years?)\b"#
+        let point = point.replacingOccurrences(of: keeps, with: "", options: .regularExpression)
         let times = Self.mentions(in: point).filter(\.isLength)
         if times.isEmpty {
             return totals.isEmpty && point.range(of: #"\b(?:an|half an) hour\b"#, options: .regularExpression) != nil
