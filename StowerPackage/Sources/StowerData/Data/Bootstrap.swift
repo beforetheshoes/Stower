@@ -166,6 +166,7 @@ public enum StowerDatabase {
         }
 
         let db = try SQLiteData.defaultDatabase(path: resolvedPath, configuration: configuration)
+        if context == .test { TestFiles.deleteAtExit(TestFiles.files(ofDatabaseAt: db.path)) }
         try migrate(database: db)
         return db
     }
