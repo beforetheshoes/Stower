@@ -10,13 +10,17 @@ final class LocalArticle: Sendable {
     private let photo: Data?
     /// How many paragraphs follow the photo.
     private let length: Int
+    /// Whether each paragraph says something else. The app keeps only one of
+    /// several in a row that are the same.
+    private let isVaried: Bool
     private let listener: NWListener
     private let queue = DispatchQueue(label: "LocalArticle")
     private let photoRequests = Mutex(0)
 
-    init(photo: Data?, length: Int = 40) throws {
+    init(photo: Data?, length: Int = 40, isVaried: Bool = false) throws {
         self.photo = photo
         self.length = length
+        self.isVaried = isVaried
         listener = try NWListener(using: .tcp, on: .any)
     }
 
@@ -28,10 +32,13 @@ final class LocalArticle: Sendable {
         // So would one asked for while the page is still being told it has loaded.
         let ask = "const photo = document.images[0]; photo.src = photo.dataset.late;"
         let script = "addEventListener('load', () => setTimeout(() => { \(ask) }));"
+        let closing = isVaried
+            ? (1...length).map { "<p>Mark \($0) is cut into the wall of lock \($0), and every height is measured from it.</p>" }.joined()
+            : String(repeating: paragraph, count: length)
         let page = """
             <!doctype html><html><head><title>\(title)</title></head><body><article><h1>\(title)</h1>\
             \(opening)<figure><img \(source)="/photo.png" alt="Heights by lock" width="640" height="480"></figure>\
-            \(String(repeating: paragraph, count: length))</article>\(photo == nil ? "<script>\(script)</script>" : "")</body></html>
+            \(closing)</article>\(photo == nil ? "<script>\(script)</script>" : "")</body></html>
             """
         listener.newConnectionHandler = { [self] connection in
             connection.start(queue: queue)
