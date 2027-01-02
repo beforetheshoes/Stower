@@ -19,6 +19,7 @@ private enum DocumentsDirectoryKey: DependencyKey {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("StowerTests-\(ProcessInfo.processInfo.globallyUniqueString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        TestFiles.deleteAtExit([url])
         return url
     }()
 

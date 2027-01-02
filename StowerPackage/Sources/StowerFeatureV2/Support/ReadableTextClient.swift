@@ -163,7 +163,7 @@ extension RenderedArticleExtraction {
         indexed.siteName = siteName
         indexed.heroImageURL = heroImageURL
         indexed.plainText = plainText
-        indexed.excerpt = String(plainText.prefix(220))
+        indexed.excerpt = standfirst ?? String(plainText.prefix(220))
         indexed.readingTimeMinutes = estimateReadingTime(text: plainText)
         indexed.hasRichMedia = indexed.hasRichMedia || isInteractive
         indexed.renderFormat = isInteractive ? .webView : .structuredV1

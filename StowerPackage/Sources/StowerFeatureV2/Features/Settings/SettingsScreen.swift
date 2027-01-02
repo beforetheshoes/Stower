@@ -93,6 +93,34 @@ public struct SettingsScreen: View {
             }
 
             Section {
+                Toggle(
+                    "Summarize new saves automatically",
+                    isOn: $store.makesBriefs.sending(\.makesBriefsChanged)
+                )
+            } header: {
+                Text("Apple Intelligence")
+            } footer: {
+                Text(
+                    """
+                    Says in a line or two what each unread article is about, \
+                    and finds articles that go together. This is done on this \
+                    device while Stower is open, and nothing is sent anywhere.
+                    """
+                )
+            }
+
+            Section {
+                Toggle(
+                    "Show “From your Library”",
+                    isOn: $store.showsShelf.sending(\.showsShelfChanged)
+                )
+            } header: {
+                Text("Inbox")
+            } footer: {
+                Text("Offers up to three older saves above the Inbox each day.")
+            }
+
+            Section {
                 reextractionRows
             } header: {
                 Text("Reader")

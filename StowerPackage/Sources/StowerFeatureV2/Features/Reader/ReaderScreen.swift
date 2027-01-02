@@ -93,7 +93,10 @@ public struct ReaderScreen: View {
             // nav/window bar automatically on iOS 26 / macOS 26, and the
             // reader's chosen background (`store.appearance.backgroundColor`
             // on line 33) still shows through under it.
-            .task(id: store.itemID) { store.send(.load) }
+            .task(id: store.itemID) {
+                store.send(.load)
+                store.send(.related(.appeared))
+            }
             .readerOrganizePresentations(store.scope(\.organize, action: \.organize), palette: palette)
             .alert($store.scope(state: \.alert, action: \.alert))
             .sheet(item: $store.scope(state: \.inlineEmbedURL, action: \.inlineEmbedURL)) { embedStore in
@@ -179,11 +182,7 @@ public struct ReaderScreen: View {
             }
             .sheet(isPresented: $session.isAIPanelPresented) {
                 NavigationStack {
-                    ReaderAIControls(
-                        store: store.scope(\.ai, action: \.ai),
-                        document: store.document,
-                        plainText: resolvedAIPlainText
-                    )
+                    aiControls
                     .navigationTitle("Article Tools")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -192,7 +191,7 @@ public struct ReaderScreen: View {
                     }
                 }
                 .presentationDetents([.medium, .large])
-                .onDisappear { store.send(.ai(.cancelAll)) }
+                .onDisappear(perform: cancelAIWork)
             }
             #endif
     }
@@ -556,6 +555,8 @@ public struct ReaderScreen: View {
                     scrollRequest: store.scrollRequest,
                     contents: store.contents,
                     runsPageScripts: item.renderFormat == .webView,
+                    related: store.related.articles,
+                    onOpenRelated: { store.send(.related(.articleTapped($0))) },
                     onOpenInlineEmbed: { urlString in
                         store.send(.openInlineWebEmbed(urlString))
                     },
@@ -816,7 +817,7 @@ public struct ReaderScreen: View {
 
 extension ReaderScreen {
     @ViewBuilder private var aiToolbarButton: some View {
-        let isActive = store.ai.isSummarizing || store.ai.isAnswering
+        let isActive = isAIWorking
         Button {
             if !session.isAIPanelPresented {
                 store.send(.ai(.panelOpened))
@@ -830,11 +831,7 @@ extension ReaderScreen {
         // fires when AI is actively summarizing or answering.
         .tint(isActive ? palette.secondary : nil)
         .popover(isPresented: $session.isAIPanelPresented, arrowEdge: .top) {
-            ReaderAIControls(
-                store: store.scope(\.ai, action: \.ai),
-                document: store.document,
-                plainText: resolvedAIPlainText
-            )
+            aiControls
             // `idealWidth`/`idealHeight` is a hint, not a constraint — on
             // macOS popovers SwiftUI will collapse the content to its
             // intrinsic minimum (which for a ScrollView is zero). Pin a
@@ -846,12 +843,33 @@ extension ReaderScreen {
                 idealHeight: 520
             )
             .presentationCompactAdaptation(.popover)
-            .onDisappear { store.send(.ai(.cancelAll)) }
+            .onDisappear(perform: cancelAIWork)
         }
     }
 
+    private var aiControls: some View {
+        ReaderAIControls(
+            store: store.scope(\.ai, action: \.ai),
+            briefStore: store.scope(\.brief, action: \.brief),
+            document: store.document,
+            plainText: resolvedAIPlainText,
+            canScrollToPassages: store.effectiveRenderFormat != .webView
+        ) {
+            session.isAIPanelPresented = false
+        }
+    }
+
+    private var isAIWorking: Bool {
+        store.brief.isMaking || store.ai.isAnswering
+    }
+
+    private func cancelAIWork() {
+        store.send(.ai(.cancelAll))
+        store.send(.brief(.panelClosed))
+    }
+
     private var aiButtonSymbol: String {
-        if store.ai.isSummarizing || store.ai.isAnswering {
+        if isAIWorking {
             return "sparkles.rectangle.stack"
         }
         return "sparkles"

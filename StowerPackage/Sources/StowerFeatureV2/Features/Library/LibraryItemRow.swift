@@ -1,3 +1,4 @@
+import StowerData
 import SwiftUI
 
 struct LibraryItemRow: View {
@@ -6,6 +7,7 @@ struct LibraryItemRow: View {
     let tags: [Tag]
     let displayStyle: LibraryDisplayStyle
     var isOffloaded = false
+    var note: LibraryRowNote?
 
     @Environment(\.flexokiPalette)
     private var palette
@@ -52,8 +54,18 @@ struct LibraryItemRow: View {
 
                 tagRow
 
+                if let line {
+                    LibraryRowLineView(line: line)
+                }
+                if let reason = note?.reason {
+                    Text(reason.text)
+                        .font(.caption)
+                        .foregroundStyle(palette.tx2)
+                        .lineLimit(1)
+                }
+
                 if displayStyle == .expanded {
-                    if let excerpt = item.excerpt, !excerpt.isEmpty {
+                    if line == nil, let excerpt = item.excerpt, !excerpt.isEmpty {
                         Text(excerpt)
                             .font(.subheadline)
                             .foregroundStyle(palette.tx2)
@@ -89,6 +101,10 @@ struct LibraryItemRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilitySummary)
+    }
+
+    private var line: LibraryRowLine? {
+        LibraryRowLine(item: item, note: note)
     }
 
     private var metadata: [String] {
@@ -155,6 +171,8 @@ struct LibraryItemRow: View {
         if !tags.isEmpty {
             values.append("Tags: \(tags.map(\.name).joined(separator: ", "))")
         }
+        if let line { values.append(line.accessibilityText) }
+        if let reason = note?.reason { values.append(reason.text) }
         return values.joined(separator: ", ")
     }
 

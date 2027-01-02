@@ -14,6 +14,10 @@ extension StowerRepository {
             try await database.write { db in
                 try SavedItemContentLocalTable.delete().execute(db)
                 try ArticleSummaryLocalTable.delete().execute(db)
+                try ArticleBriefLocalTable.delete().execute(db)
+                try ArticleTopicsLocalTable.delete().execute(db)
+                try RelatedArticleLocalTable.delete().execute(db)
+                try LibraryShelfLocalTable.delete().execute(db)
                 try SavedMediaLocalTable.delete().execute(db)
                 try SavedEmbedLocalTable.delete().execute(db)
                 try SavedImageRefLocalTable.delete().execute(db)

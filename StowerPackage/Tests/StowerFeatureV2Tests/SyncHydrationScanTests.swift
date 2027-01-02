@@ -342,7 +342,7 @@ struct LocalDataResetTests {
             )
             .fetchAll(db)
         }
-        #expect(localTables.count == 13)
+        #expect(localTables.count == 17)
 
         let id = UUID(1)
         let now = Date(timeIntervalSince1970: 1000)
@@ -359,6 +359,31 @@ struct LocalDataResetTests {
                     text: "t",
                     generatedAt: now
                 )
+            }
+            .execute(db)
+            try ArticleBriefLocalTable.insert {
+                ArticleBriefLocalTable(
+                    itemID: id,
+                    promptVersion: 1,
+                    contentHash: "h",
+                    contentUpdatedAt: now,
+                    point: "p",
+                    takeaways: [],
+                    failedAttempts: 0,
+                    updatedAt: now
+                )
+            }
+            .execute(db)
+            try ArticleTopicsLocalTable.insert {
+                ArticleTopicsLocalTable(itemID: id, version: 1, .none, updatedAt: now)
+            }
+            .execute(db)
+            try RelatedArticleLocalTable.insert {
+                RelatedArticleLocalTable(itemID: id, relatedID: id, likeness: 1)
+            }
+            .execute(db)
+            try LibraryShelfLocalTable.insert {
+                LibraryShelfLocalTable(itemID: id, shownOn: "2027-01-02", position: 0, isDismissed: false)
             }
             .execute(db)
             try SavedMediaLocalTable.insert { SavedMediaLocalTable(id: id, itemID: id) }.execute(db)

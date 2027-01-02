@@ -1,3 +1,4 @@
+import StowerData
 import SwiftUI
 import WebKit
 
@@ -28,6 +29,8 @@ final class ReaderWebViewSession {
     /// started it was made before either had been measured.
     var insets: ReaderInsets = .zero
     var viewportWidth: Double?
+    /// The latest, for the same reason.
+    var related = [RelatedArticle]()
     /// False until the page has loaded and its position is restored. The
     /// web view stays invisible (the themed background shows) until then, so
     /// the reader never paints a blank page or a mid-load jump.
@@ -169,6 +172,9 @@ public struct ReaderWebView: View {
     let onContentTap: (() -> Void)?
     /// Called with an image of the article that was tapped.
     let onOpenImage: ((ReaderImage) -> Void)?
+    /// Other articles to offer after this one.
+    let related: [RelatedArticle]
+    let onOpenRelated: ((UUID) -> Void)?
     /// Called when an original page has nothing to show for itself.
     let onUnreadable: (() -> Void)?
     /// Told how far the page is scrolled, in points from its top.
@@ -196,6 +202,8 @@ public struct ReaderWebView: View {
         scrollRequest: ReaderScrollRequest? = nil,
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
+        related: [RelatedArticle] = [],
+        onOpenRelated: ((UUID) -> Void)? = nil,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
         onContentTap: (() -> Void)? = nil,
         onOpenImage: ((ReaderImage) -> Void)? = nil,
@@ -219,6 +227,8 @@ public struct ReaderWebView: View {
             scrollRequest: scrollRequest,
             contents: contents,
             runsPageScripts: runsPageScripts,
+            related: related,
+            onOpenRelated: onOpenRelated,
             onOpenInlineEmbed: onOpenInlineEmbed,
             onContentTap: onContentTap,
             onOpenImage: onOpenImage,
@@ -247,6 +257,8 @@ public struct ReaderWebView: View {
         scrollRequest: ReaderScrollRequest? = nil,
         contents: [ReaderContentsEntry] = [],
         runsPageScripts: Bool = false,
+        related: [RelatedArticle] = [],
+        onOpenRelated: ((UUID) -> Void)? = nil,
         onOpenInlineEmbed: ((String) -> Void)? = nil,
         onContentTap: (() -> Void)? = nil,
         onOpenImage: ((ReaderImage) -> Void)? = nil,
@@ -269,6 +281,8 @@ public struct ReaderWebView: View {
         self.scrollRequest = scrollRequest
         self.contents = contents
         self.runsPageScripts = runsPageScripts
+        self.related = related
+        self.onOpenRelated = onOpenRelated
         self.onOpenInlineEmbed = onOpenInlineEmbed
         self.onContentTap = onContentTap
         self.onOpenImage = onOpenImage
@@ -355,6 +369,11 @@ public struct ReaderWebView: View {
                 }
             }
         }
+        .onChange(of: related, initial: true) { _, articles in
+            session.related = articles
+            guard session.isRevealed else { return }
+            Task { await showRelated() }
+        }
         .onDisappear {
             session.reset()
         }
@@ -422,6 +441,15 @@ public struct ReaderWebView: View {
         withAnimation(session.previousPage == nil ? .easeOut(duration: 0.18) : nil) {
             session.reveal()
         }
+        await showRelated()
+    }
+
+    /// Below the end of the article, so nothing on screen moves. An original
+    /// page is shown as its site made it.
+    @MainActor
+    private func showRelated() async {
+        guard !isWebViewFormat, let page = session.page else { return }
+        await ReaderRelatedSection.show(session.related, on: page)
     }
 
     @MainActor
@@ -452,6 +480,7 @@ public struct ReaderWebView: View {
         let openEmbed = onOpenInlineEmbed ?? { _ in }
         let toggleChrome = onContentTap ?? {}
         let openImage = onOpenImage ?? { _ in }
+        let openRelated = onOpenRelated ?? { _ in }
 
         // A captured article is shown from its archive and needs none of the
         // HTML below, so it is loaded before that HTML is built.
@@ -470,6 +499,7 @@ public struct ReaderWebView: View {
                 reportProgress: { [session] report in session.reportProgress(report) },
                 playVideo: { [session] in session.playVideo() },
                 enlargeImage: { [session] in session.enlargeImage { openImage($0) } },
+                openRelated: { openRelated($0) },
                 runsPageScripts: runsPageScripts
             )
         }

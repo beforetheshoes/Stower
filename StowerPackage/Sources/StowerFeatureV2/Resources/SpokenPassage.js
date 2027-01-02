@@ -17,6 +17,8 @@
   const FAR = 20000;
   // Words this many letters long are not in an article twice by accident.
   const TELLING = 24;
+  // The list of related articles after the article, which is not read.
+  const RELATED = '#stower-related';
 
   /// Where each passage is in the page's words, in order: [start, end], or
   /// null for one that is not there. A passage that is missing must not send
@@ -79,7 +81,7 @@
     let page = '';
     const root = document.querySelector('#stower-reader-document, .stower-article') || document.body;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (node) => (
-      node.parentElement.closest('script, style, noscript, template') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+      node.parentElement.closest(`script, style, noscript, template, ${RELATED}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
     ));
     const pieces = [];
     let length = 0;
@@ -205,7 +207,8 @@
     /// start: at the top of the page, and at its end, where there is nothing
     /// left to read.
     firstOnScreen(view) {
-      const end = document.documentElement.scrollHeight - innerHeight;
+      const after = document.querySelector(RELATED)?.getBoundingClientRect().height ?? 0;
+      const end = document.documentElement.scrollHeight - after - innerHeight;
       if (scrollY < 40 || scrollY > end - 40) { return null; }
       let cutOff = null;
       for (const id of places.keys()) {

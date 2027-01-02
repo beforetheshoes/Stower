@@ -79,6 +79,25 @@ public struct StowerRepository: Sendable {
         _ promptVersion: Int,
         _ text: String
     ) async throws -> Void
+    /// The article as the brief maker reads it. Nil when it has no content.
+    public var loadBriefSource: @Sendable (UUID) async throws -> BriefSource?
+    /// Loads a brief only when its prompt version and the current article
+    /// text both match.
+    public var loadBrief: @Sendable (_ itemID: UUID, _ promptVersion: Int) async throws -> SavedBrief?
+    public var saveBrief: @Sendable (BriefSource, _ promptVersion: Int, ArticleBrief) async throws -> Void
+    /// Counts a failed try; a final one is not tried again for the same text.
+    public var saveBriefFailure: @Sendable (
+        BriefSource,
+        _ promptVersion: Int,
+        _ isFinal: Bool
+    ) async throws -> Void
+    /// The newest unread article without a brief, leaving out the ones given.
+    public var nextBriefCandidate: @Sendable (_ promptVersion: Int, _ tried: [UUID]) async throws -> UUID?
+    /// Keeps a brief whose article was written again with the same text.
+    /// Returns whether there is nothing more to do for the article.
+    public var keepUnchangedBrief: @Sendable (_ itemID: UUID, _ promptVersion: Int) async throws -> Bool
+    /// Which of the library's articles go together.
+    public var related: RelatedRepository
     /// Soft-deletes an item (moves it to the Recently Deleted list).
     /// Retained for backwards compatibility with all existing call sites.
     public var deleteItem: @Sendable (UUID) async throws -> Void
@@ -228,6 +247,13 @@ extension StowerRepository {
             upsertMedia: { _, _ in },
             loadSummary: { _, _, _ in nil },
             saveSummary: { _, _, _, _ in },
+            loadBriefSource: { _ in nil },
+            loadBrief: { _, _ in nil },
+            saveBrief: { _, _, _ in },
+            saveBriefFailure: { _, _, _ in },
+            nextBriefCandidate: { _, _ in nil },
+            keepUnchangedBrief: { _, _ in false },
+            related: .none,
             deleteItem: { _ in },
             saveReadingProgress: { _, _ in },
             setReadStatus: { _, _ in },
@@ -399,6 +425,13 @@ extension StowerRepository {
             upsertMedia: _upsertMedia(database: database),
             loadSummary: _loadSummary(database: database),
             saveSummary: _saveSummary(database: database),
+            loadBriefSource: _loadBriefSource(database: database),
+            loadBrief: _loadBrief(database: database),
+            saveBrief: _saveBrief(database: database),
+            saveBriefFailure: _saveBriefFailure(database: database),
+            nextBriefCandidate: _nextBriefCandidate(database: database),
+            keepUnchangedBrief: _keepUnchangedBrief(database: database),
+            related: .live(database: database),
             deleteItem: cachedDeleteItem,
             saveReadingProgress: _saveReadingProgress(database: database, scheduleSync: scheduleSync),
             setReadStatus: _setReadStatus(database: database, scheduleSync: scheduleSync),

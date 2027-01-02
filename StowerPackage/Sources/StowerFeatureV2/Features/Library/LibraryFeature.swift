@@ -33,6 +33,7 @@ public struct LibraryFeature {
         public var displayStyle: LibraryDisplayStyle = .compact
         @Shared(.appStorage("librarySortOrder"))
         public var sortOrder: LibrarySortOrder = .newestFirst
+        var shelf = LibraryShelfFeature.State()
         /// The item the reader is currently showing. Drives list selection
         /// on Mac and iPad; kept in sync by the app reducer.
         public var openItemID: UUID?
@@ -82,6 +83,11 @@ public struct LibraryFeature {
         public var availableTags: [Tag] { library.tags }
         public var storageInfoByID: [UUID: ItemStorageInfo] { library.storageInfoByID }
 
+        /// The older saves go above the Inbox and nowhere else.
+        var showsShelf: Bool {
+            filter == .unread && query.isEmpty && shelf.isEnabled && !shelf.articles.isEmpty
+        }
+
         var request: LibraryRequest {
             LibraryRequest(
                 filter: filter,
@@ -93,43 +99,8 @@ public struct LibraryFeature {
         public init() {}
     }
 
-    public struct InlineTagCreation: Equatable {
-        public var itemID: UUID
-        public var name: String = ""
-        public var colorHex: String = ""
-
-        public init(itemID: UUID, name: String = "", colorHex: String = "") {
-            self.itemID = itemID
-            self.name = name
-            self.colorHex = colorHex
-        }
-    }
-
-    struct QueuedFileImport: Equatable {
-        var kind: LibraryImportPicker
-        var stagedURL: URL
-    }
-
-    public struct TextImportDraft: Equatable {
-        public var title: String
-        public var text: String
-        public var mode: TextImportMode
-        public var titleHint: String?
-
-        public init(
-            title: String = "",
-            text: String = "",
-            mode: TextImportMode = .auto,
-            titleHint: String? = nil
-        ) {
-            self.title = title
-            self.text = text
-            self.mode = mode
-            self.titleHint = titleHint
-        }
-    }
-
     public enum Action: Equatable {
+        case shelf(LibraryShelfFeature.Action)
         case onAppear
         case libraryLoaded
         case failed(String)
@@ -308,8 +279,14 @@ public struct LibraryFeature {
     }
 
     public var body: some ReducerOf<Self> {
+        Scope(\.shelf, action: \.shelf) {
+            LibraryShelfFeature()
+        }
         Reduce { state, action in
             switch action {
+            case .shelf:
+                return .none
+
             case .onAppear:
                 return loadLibrary(state)
 

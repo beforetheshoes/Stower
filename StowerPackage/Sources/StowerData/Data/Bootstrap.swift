@@ -166,6 +166,7 @@ public enum StowerDatabase {
         }
 
         let db = try SQLiteData.defaultDatabase(path: resolvedPath, configuration: configuration)
+        if context == .test { TestFiles.deleteAtExit(TestFiles.files(ofDatabaseAt: db.path)) }
         try migrate(database: db)
         return db
     }
@@ -318,6 +319,45 @@ public enum StowerDatabase {
         migrator.registerMigration("add-ingestion-job-tags") { db in
             // The tags a save asked for wait here with it, as a JSON array.
             try #sql(#"ALTER TABLE "ingestionJobLocalTables" ADD COLUMN "tags" TEXT NOT NULL DEFAULT '[]'"#).execute(db)
+        }
+        migrator.registerMigration("add-article-briefs") { db in
+            try db.execute(sql: #"""
+                CREATE TABLE IF NOT EXISTS "articleBriefLocalTables" (
+                  "itemID" TEXT PRIMARY KEY NOT NULL, "promptVersion" INTEGER NOT NULL,
+                  "contentHash" TEXT NOT NULL, "contentUpdatedAt" TEXT NOT NULL, "kind" TEXT,
+                  "point" TEXT NOT NULL, "takeaways" TEXT NOT NULL DEFAULT '[]',
+                  "failedAttempts" INTEGER NOT NULL DEFAULT 0, "updatedAt" TEXT NOT NULL,
+                  FOREIGN KEY("itemID") REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE
+                ) STRICT
+                """#)
+        }
+        migrator.registerMigration("add-related-articles") { db in
+            for (name, columns) in [
+                ("articleTopicsLocalTables", #"""
+                    "itemID" TEXT PRIMARY KEY NOT NULL, "version" INTEGER NOT NULL, "subject" TEXT,
+                    "topics" TEXT NOT NULL DEFAULT '[]', "meaning" BLOB NOT NULL,
+                    "topicMeaning" BLOB NOT NULL, "updatedAt" TEXT NOT NULL
+                    """#),
+                ("relatedArticleLocalTables", #"""
+                    "itemID" TEXT NOT NULL, "likeness" REAL NOT NULL,
+                    "relatedID" TEXT NOT NULL REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE,
+                    PRIMARY KEY("itemID", "relatedID")
+                    """#),
+                ("libraryShelfLocalTables", #"""
+                    "itemID" TEXT PRIMARY KEY NOT NULL, "shownOn" TEXT NOT NULL,
+                    "position" INTEGER NOT NULL DEFAULT 0, "isDismissed" INTEGER NOT NULL DEFAULT 0
+                    """#),
+            ] {
+                try db.execute(sql: #"""
+                    CREATE TABLE IF NOT EXISTS "\#(name)" (\#(columns),
+                      FOREIGN KEY("itemID") REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE
+                    ) STRICT
+                    """#)
+            }
+            try db.execute(sql: #"""
+                CREATE INDEX IF NOT EXISTS "idx_relatedArticleLocalTables_relatedID"
+                ON "relatedArticleLocalTables"("relatedID", "itemID")
+                """#)
         }
         return migrator
     }
