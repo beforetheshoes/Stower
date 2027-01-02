@@ -5,8 +5,7 @@ import SwiftUI
 /// Popover contents for the reader's AI tools. Two tabs via a segmented
 /// `Picker`:
 ///
-///   • **Summary** — generates (or re-generates) a cached summary for the
-///     current article. Shows streaming snapshots as the model produces them.
+///   • **Summary** — the article's brief: its point and its takeaways.
 ///   • **Ask** — chat-style Q&A scoped to the current article. Ephemeral:
 ///     the transcript lives in reducer state and is cleared when the popover
 ///     is dismissed (via `cancelAll`) or the reader navigates away.
@@ -15,10 +14,15 @@ import SwiftUI
 /// with a per-reason explanation instead of the tabs.
 struct ReaderAIControls: View {
     @Bindable var store: StoreOf<ReaderAIFeature>
+    let briefStore: StoreOf<ReaderBriefFeature>
     @Environment(\.flexokiPalette)
     private var palette
     let document: ReaderDocument?
     let plainText: String
+    /// False for the original page, whose passages cannot be scrolled to.
+    let canScrollToPassages: Bool
+    /// A takeaway was tapped, and the reader is scrolling to its passage.
+    let onScrollToPassage: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -52,7 +56,11 @@ struct ReaderAIControls: View {
         switch store.mode {
         case .summary:
             if store.availability == .available {
-                summaryTab
+                ReaderBriefView(
+                    store: briefStore,
+                    canScrollToPassages: canScrollToPassages,
+                    onScroll: onScrollToPassage
+                )
             } else {
                 availabilityCard(for: store.availability, features: "AI summaries")
             }
@@ -111,92 +119,6 @@ struct ReaderAIControls: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - Summary tab
-
-    @ViewBuilder private var summaryTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Generated entirely on this device.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if !store.summaryText.isEmpty {
-                ScrollView {
-                    Text(store.summaryText)
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: .infinity)
-
-                HStack {
-                    summaryFootnote
-                    Spacer()
-                    CopyButton(text: store.summaryText, style: .compact)
-                    Button {
-                        store.send(.summarizeRequested(document: document, plainText: plainText))
-                    } label: {
-                        Label("Regenerate", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(store.isSummarizing || !canSummarize)
-                }
-            } else if store.isSummarizing {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    if let stage = store.summaryStage {
-                        Text(stage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Generating summary…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    Button {
-                        store.send(.summarizeRequested(document: document, plainText: plainText))
-                    } label: {
-                        Label("Generate summary", systemImage: "sparkles")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(plainText.isEmpty || !canSummarize)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let error = store.summaryError {
-                CopyableText(text: error, textColor: palette.error)
-            }
-        }
-    }
-
-    @ViewBuilder private var summaryFootnote: some View {
-        if store.summaryWasCached, let date = store.summaryGeneratedAt {
-            Text("On-device · cached \(relativeDateText(date))")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        } else if store.summaryGeneratedAt != nil {
-            Text("On-device · just now")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        } else {
-            EmptyView()
-        }
-    }
-
-    private var canSummarize: Bool {
-        store.availability == .available
-    }
-
-    private func relativeDateText(_ date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date.now)
     }
 
     // MARK: - Ask tab

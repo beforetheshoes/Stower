@@ -319,6 +319,17 @@ public enum StowerDatabase {
             // The tags a save asked for wait here with it, as a JSON array.
             try #sql(#"ALTER TABLE "ingestionJobLocalTables" ADD COLUMN "tags" TEXT NOT NULL DEFAULT '[]'"#).execute(db)
         }
+        migrator.registerMigration("add-article-briefs") { db in
+            try db.execute(sql: #"""
+                CREATE TABLE IF NOT EXISTS "articleBriefLocalTables" (
+                  "itemID" TEXT PRIMARY KEY NOT NULL, "promptVersion" INTEGER NOT NULL,
+                  "contentHash" TEXT NOT NULL, "contentUpdatedAt" TEXT NOT NULL, "kind" TEXT,
+                  "point" TEXT NOT NULL, "takeaways" TEXT NOT NULL DEFAULT '[]',
+                  "failedAttempts" INTEGER NOT NULL DEFAULT 0, "updatedAt" TEXT NOT NULL,
+                  FOREIGN KEY("itemID") REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE
+                ) STRICT
+                """#)
+        }
         return migrator
     }
 

@@ -31,6 +31,7 @@ public struct ReaderFeature {
         public var scrollRequest: ReaderScrollRequest?
         var speech = ReaderSpeechFeature.State()
         var ai = ReaderAIFeature.State()
+        var brief: ReaderBriefFeature.State
         var organize: ReaderOrganizeFeature.State
         public var isLoading = false
         public var errorMessage: String?
@@ -134,6 +135,7 @@ public struct ReaderFeature {
         public init(item: SavedItem, appearance: ReaderAppearanceSettings = .init()) {
             self.itemID = item.id
             self.organize = ReaderOrganizeFeature.State(itemID: item.id)
+            self.brief = ReaderBriefFeature.State(itemID: item.id)
             self.item = item
             self.appearance = appearance
             self.currentBlockIndex = item.lastReadBlockIndex ?? 0
@@ -143,6 +145,7 @@ public struct ReaderFeature {
         public init(itemID: UUID, appearance: ReaderAppearanceSettings = .init()) {
             self.itemID = itemID
             self.organize = ReaderOrganizeFeature.State(itemID: itemID)
+            self.brief = ReaderBriefFeature.State(itemID: itemID)
             self.appearance = appearance
         }
     }
@@ -192,6 +195,7 @@ public struct ReaderFeature {
 
         case speech(ReaderSpeechFeature.Action)
         case ai(ReaderAIFeature.Action)
+        case brief(ReaderBriefFeature.Action)
         case organize(ReaderOrganizeFeature.Action)
 
         case fontSizeChanged(Double)
@@ -318,6 +322,9 @@ public struct ReaderFeature {
         }
         Scope(\.ai, action: \.ai) {
             ReaderAIFeature()
+        }
+        Scope(\.brief, action: \.brief) {
+            ReaderBriefFeature()
         }
         Scope(\.organize, action: \.organize) {
             ReaderOrganizeFeature()
@@ -901,10 +908,11 @@ public struct ReaderFeature {
 
             case .contentsEntryTapped(let entry):
                 state.isContentsPresented = false
-                state.scrollRequest = ReaderScrollRequest(
-                    sequence: (state.scrollRequest?.sequence ?? 0) + 1,
-                    blockIndex: entry.blockIndex
-                )
+                state.scroll(to: entry.blockIndex)
+                return .none
+
+            case .brief(.takeawayTapped(let blockIndex)):
+                state.scroll(to: blockIndex)
                 return .none
 
             case .toggleReadTapped:
@@ -948,7 +956,7 @@ public struct ReaderFeature {
             case .organize(.failed):
                 return contentStatusEffect(itemID: state.itemID)
 
-            case .ai, .organize:
+            case .ai, .brief, .organize:
                 return .none
             }
         }

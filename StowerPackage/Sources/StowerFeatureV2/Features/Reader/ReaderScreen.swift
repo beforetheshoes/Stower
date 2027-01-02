@@ -178,11 +178,7 @@ public struct ReaderScreen: View {
             }
             .sheet(isPresented: $session.isAIPanelPresented) {
                 NavigationStack {
-                    ReaderAIControls(
-                        store: store.scope(\.ai, action: \.ai),
-                        document: store.document,
-                        plainText: resolvedAIPlainText
-                    )
+                    aiControls
                     .navigationTitle("Article Tools")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -191,7 +187,7 @@ public struct ReaderScreen: View {
                     }
                 }
                 .presentationDetents([.medium, .large])
-                .onDisappear { store.send(.ai(.cancelAll)) }
+                .onDisappear(perform: cancelAIWork)
             }
             #endif
     }
@@ -873,7 +869,7 @@ extension ReaderScreen {
 
 extension ReaderScreen {
     @ViewBuilder private var aiToolbarButton: some View {
-        let isActive = store.ai.isSummarizing || store.ai.isAnswering
+        let isActive = isAIWorking
         Button {
             if !session.isAIPanelPresented {
                 store.send(.ai(.panelOpened))
@@ -887,11 +883,7 @@ extension ReaderScreen {
         // fires when AI is actively summarizing or answering.
         .tint(isActive ? palette.secondary : nil)
         .popover(isPresented: $session.isAIPanelPresented, arrowEdge: .top) {
-            ReaderAIControls(
-                store: store.scope(\.ai, action: \.ai),
-                document: store.document,
-                plainText: resolvedAIPlainText
-            )
+            aiControls
             // `idealWidth`/`idealHeight` is a hint, not a constraint — on
             // macOS popovers SwiftUI will collapse the content to its
             // intrinsic minimum (which for a ScrollView is zero). Pin a
@@ -903,12 +895,33 @@ extension ReaderScreen {
                 idealHeight: 520
             )
             .presentationCompactAdaptation(.popover)
-            .onDisappear { store.send(.ai(.cancelAll)) }
+            .onDisappear(perform: cancelAIWork)
         }
     }
 
+    private var aiControls: some View {
+        ReaderAIControls(
+            store: store.scope(\.ai, action: \.ai),
+            briefStore: store.scope(\.brief, action: \.brief),
+            document: store.document,
+            plainText: resolvedAIPlainText,
+            canScrollToPassages: store.effectiveRenderFormat != .webView
+        ) {
+            session.isAIPanelPresented = false
+        }
+    }
+
+    private var isAIWorking: Bool {
+        store.brief.isMaking || store.ai.isAnswering
+    }
+
+    private func cancelAIWork() {
+        store.send(.ai(.cancelAll))
+        store.send(.brief(.panelClosed))
+    }
+
     private var aiButtonSymbol: String {
-        if store.ai.isSummarizing || store.ai.isAnswering {
+        if isAIWorking {
             return "sparkles.rectangle.stack"
         }
         return "sparkles"
