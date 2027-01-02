@@ -81,10 +81,12 @@ struct BackgroundStartTests {
         // The library cannot be written to until Stower is active, so the
         // save failed, and the link was lost.
         let saved = LockIsolated<[String]>([])
+        let syncStarts = LockIsolated(0)
         let store = TestStore(initialState: AppFeature.State()) {
             AppFeature()
         } withDependencies: {
             prepareStartupStubs(&$0)
+            $0.cloudSyncClient.start = { syncStarts.withValue { $0 += 1 } }
             $0.stowerRepository.enqueueTaggedURL = { url, tag in
                 saved.withValue { $0.append("\(url) \(tag)") }
                 return UUID(1)
@@ -94,18 +96,22 @@ struct BackgroundStartTests {
         let link = try #require(URL(string: "https://example.com/post"))
 
         await store.send(.sceneDidEnterBackground)
+        await store.send(.onAppear)
         await store.send(.browserExtensionURLReceived(link, tag: "Later"))
         await store.finish()
         #expect(saved.value.isEmpty)
+        #expect(syncStarts.value == 0)
 
         await store.send(.sceneDidBecomeActive)
         await store.finish()
         #expect(saved.value == ["https://example.com/post Later"])
+        #expect(syncStarts.value == 1)
 
-        // Once only.
+        // Once only, and so is the startup that was put off.
         await store.send(.sceneDidBecomeActive)
         await store.finish()
         #expect(saved.value.count == 1)
+        #expect(syncStarts.value == 1)
     }
 
     @Test
@@ -133,6 +139,7 @@ struct BackgroundStartTests {
         await store.finish()
         #expect(imports.value == 0)
 
+        await store.send(.sceneDidBecomeActive)
         await store.send(.sceneDidBecomeActive)
         await store.finish()
         #expect(imports.value == 1)
