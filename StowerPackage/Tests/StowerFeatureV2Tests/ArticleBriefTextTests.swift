@@ -107,6 +107,70 @@ struct ArticleBriefTextTests {
         #expect(brief?.takeaways == ["The vote was held on Monday."])
     }
 
+    /// An inch mark ends the sentence early in guided output, and the rest of
+    /// it comes back as the next takeaway.
+    @Test
+    func aSentenceCutInTwoIsDropped() {
+        let brief = BriefTextParser.tidied(
+            ArticleBrief(
+                point: "This recipe makes two loaves of crusty bread.",
+                takeaways: [
+                    "Let the dough rise for 2 hours.",
+                    "Slash the bread, making a cut 1/2",
+                    ", and cool it on a rack.",
+                    "“Patience” is the only skill it needs.",
+                ]
+            )
+        )
+        #expect(brief?.takeaways == ["Let the dough rise for 2 hours.", "“Patience” is the only skill it needs."])
+    }
+
+    @Test
+    func aTakeawayThatRepeatsThePointIsDropped() {
+        let brief = BriefTextParser.tidied(
+            ArticleBrief(
+                point: "The board voted 5 to 2 to close the North Pier ferry on May 4.",
+                takeaways: [
+                    "The transit board voted 5 to 2 to close the North Pier ferry on May 4.",
+                    "The board will look at the North Pier ferry again in the fall.",
+                ]
+            )
+        )
+        #expect(brief?.takeaways == ["The board will look at the North Pier ferry again in the fall."])
+    }
+
+    // MARK: - Whose view it is
+
+    private static let essay = "I stopped grading homework. My students learned more, and I'd do it again. I mean it."
+
+    @Test
+    func anArticleInTheFirstPersonSaysWhoIsSpeaking() throws {
+        let note = try #require(
+            ArticleBriefRequest(title: "Homework", author: "Jo Lind", plainText: Self.essay).voiceNote
+        )
+        #expect(note.contains("Begin the point with \"Jo Lind\""))
+        let unsigned = try #require(ArticleBriefRequest(title: "Homework", plainText: Self.essay).voiceNote)
+        #expect(unsigned.contains("Begin the point with \"The author\""))
+    }
+
+    @Test(arguments: [
+        "The council met on Monday. “I am against it, and I told my neighbors so,” Mara Voss said. “I mean it.”",
+        "Slice the onions. Pour the liquid over them.",
+        "World War I ended in 1918. Henry I and Edward I were kings of England.",
+    ])
+    func quotedPeopleAndKingsDoNotCount(text: String) {
+        #expect(ArticleBriefRequest(title: "Title", author: "Jo Lind", plainText: text).voiceNote == nil)
+    }
+
+    @Test
+    func aRecipeIsAnnouncedAsOne() {
+        let recipe = "I love these. Mix 2 cups of flour, 1 tablespoon of salt, 2 tsp yeast and a cup of water. I do."
+        let request = ArticleBriefRequest(title: "Bread", author: "Jo Lind", plainText: recipe)
+        #expect(request.prompt("Article").hasSuffix(ArticleBriefRequest.recipeNote))
+        let news = ArticleBriefRequest(title: "Cup final", plainText: "The cup went to Harbor Town. The cup is silver.")
+        #expect(news.prompt("Article") == "Title: Cup final\n\nArticle")
+    }
+
     @Test
     func pointsFromAChunkAreReadAsAList() {
         #expect(BriefTextParser.points(from: """

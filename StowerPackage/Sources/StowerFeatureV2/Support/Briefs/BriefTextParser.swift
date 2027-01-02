@@ -66,15 +66,30 @@ enum BriefTextParser {
         let point = stripped(brief.point)
         guard point.split(separator: " ").count >= 3, !isRefusal(point) else { return nil }
         var seen = Set<String>()
-        let takeaways = brief.takeaways
-            .map(stripped)
+        let takeaways = withoutTornSentences(brief.takeaways.map(stripped))
             .filter { $0.split(separator: " ").count >= 3 && !isRefusal($0) }
-            .filter { seen.insert($0.lowercased()).inserted }
+            .filter { seen.insert($0.lowercased()).inserted && !repeats(point, in: $0) }
         return ArticleBrief(
             point: point,
             takeaways: Array(takeaways.prefix(maximumTakeaways)),
             kind: brief.kind
         )
+    }
+
+    /// Without sentences that came back in two pieces. A quotation mark
+    /// inside one, such as an inch mark, ends it early in guided output.
+    private static func withoutTornSentences(_ lines: [String]) -> [String] {
+        func isRest(_ line: String) -> Bool { line.first.map { ",;:.)]".contains($0) } ?? false }
+        return zip(lines, lines.dropFirst() + [""]).filter { !isRest($0) && !isRest($1) }.map(\.0)
+    }
+
+    /// Whether `takeaway` has next to nothing that the point does not say.
+    private static func repeats(_ point: String, in takeaway: String) -> Bool {
+        func words(_ text: String) -> Set<Substring> {
+            Set(text.lowercased().split { !$0.isLetter && !$0.isNumber })
+        }
+        let (said, new) = (words(point), words(takeaway))
+        return Double(new.subtracting(said).count) <= 0.15 * Double(new.count)
     }
 
     static func kind(named name: String) -> ArticleBrief.Kind? {

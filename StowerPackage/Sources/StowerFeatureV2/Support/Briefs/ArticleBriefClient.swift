@@ -53,7 +53,12 @@ private struct GuidedBrief {
         .anyOf(["news", "argument", "explainer", "how-to", "reference", "story"])
     )
     var kind: String
-    @Guide(description: "One sentence of at most 30 words with the most important thing the article says")
+    @Guide(
+        description: """
+            One sentence of at most 30 words with the most important thing the article says. For a how-to: \
+            what it makes and how long it takes, not the steps
+            """
+    )
     var point: String
     @Guide(description: "Specific sentences, each with a name, number, step or finding from the article", .count(3...5))
     var takeaways: [String]
@@ -74,8 +79,9 @@ extension BriefModel {
 
         The point depends on the kind of article:
         - news: what happened.
-        - argument: what the author argues, naming the author.
-        - how-to: what the reader can make or do, and the main time or limit.
+        - argument, where the author gives an opinion or judgment of their own: what the author argues, \
+        naming the author.
+        - how-to, such as a recipe: what the reader can make or do, and how long it takes. No steps or amounts.
         - story or explainer: what was found or explained.
 
         The author wrote the article. Do not credit the author with what other people in it did, \

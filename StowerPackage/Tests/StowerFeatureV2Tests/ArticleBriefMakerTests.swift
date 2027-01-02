@@ -85,6 +85,21 @@ struct ArticleBriefMakerTests {
     }
 
     @Test
+    func anotherTryIsMadeForMoreTakeawaysAndTheBetterOneKept() async throws {
+        let calls = LockIsolated(0)
+        let maker = ArticleBriefMaker(
+            model: .stub { _ in
+                calls.withValue { $0 += 1 }
+                var draft = Self.good
+                draft.takeaways = calls.value == 1 ? Array(Self.good.takeaways.prefix(2)) : ["It took four winters."]
+                return draft
+            }
+        )
+        #expect(try await maker.make(request()).takeaways.count == 2)
+        #expect(calls.value == 2)
+    }
+
+    @Test
     func anInventedNumberInThePointIsRetriedOnce() async throws {
         let calls = LockIsolated(0)
         let maker = ArticleBriefMaker(

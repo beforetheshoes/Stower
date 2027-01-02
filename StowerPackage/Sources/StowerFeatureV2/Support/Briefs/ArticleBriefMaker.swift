@@ -54,6 +54,58 @@ public struct ArticleBriefRequest: Equatable, Sendable {
     }
 }
 
+// MARK: - What code can tell the model
+
+extension ArticleBriefRequest {
+    /// In opinion pieces and essays about 2 words in 100 are the writer's "I"
+    /// or "my", and in news and recipes none are.
+    private static let firstPersonShare = 0.008
+
+    /// Tells the model who is speaking when the article is in the first
+    /// person. Left to itself it gives a writer's opinion as plain fact.
+    var voiceNote: String? {
+        // Without what other people are quoted as saying.
+        let text = articleText.replacingOccurrences(
+            of: #"[“"][^”"]{0,600}[”"]"#,
+            with: " ",
+            options: .regularExpression
+        )
+        let words = text.split { !$0.isLetter && !$0.isNumber && !"'’".contains($0) }
+        let sure: Set<Substring> = ["my", "me", "myself", "I'm", "I’m", "I've", "I’ve", "I'd", "I’d", "I'll", "I’ll"]
+        // A lone "I" can be a king's number too.
+        let isSure = words.contains { sure.contains($0) }
+        let count = words.count { sure.contains($0) || $0 == "I" || $0 == "My" }
+        guard isSure, count >= 3, Double(count) >= Self.firstPersonShare * Double(words.count) else { return nil }
+        let name = author.flatMap { $0.isEmpty ? nil : $0 } ?? "The author"
+        return """
+            \(name) wrote this in the first person: "I" is \(name). Begin the point with "\(name)" and say what \
+            \(name) argues, found or did.
+            """
+    }
+
+    /// The model often takes a recipe for an explainer and lists the
+    /// ingredients as its point.
+    static let recipeNote = """
+        This is a recipe, so its kind is how-to. Begin the point with the name of what it makes, and say how long \
+        it takes. Leave steps and amounts out of the point.
+        """
+
+    private var isRecipe: Bool {
+        let words = articleText.lowercased().split { !$0.isLetter }
+        let measures: Set<Substring> = [
+            "cup", "cups", "tablespoon", "tablespoons", "tbsp", "teaspoon", "teaspoons", "tsp", "ounces", "grams",
+        ]
+        let count = words.count { measures.contains($0) }
+        let isCooking = words.contains { ["tablespoon", "tablespoons", "tbsp", "teaspoon", "teaspoons", "tsp"].contains($0) }
+        return isCooking && count >= 4 && Double(count) >= 0.004 * Double(words.count)
+    }
+
+    func prompt(_ body: String) -> String {
+        // Last, where the model follows it best.
+        [header, body, isRecipe ? Self.recipeNote : voiceNote].compactMap { $0 }.joined(separator: "\n\n")
+    }
+}
+
 public enum ArticleBriefProgress: Equatable, Sendable {
     case readingPart(Int, of: Int)
     case writing
@@ -89,6 +141,8 @@ struct BriefModel: Sendable {
 /// comes back is checked in code before it counts.
 struct ArticleBriefMaker: Sendable {
     private static let attempts = 2
+    /// With fewer, another attempt may do better.
+    private static let enoughTakeaways = 3
     /// Notes on a very long text may need shortening themselves.
     private static let noteRounds = 3
 
@@ -101,7 +155,7 @@ struct ArticleBriefMaker: Sendable {
         let text = request.articleText
         guard !text.isEmpty else { throw BriefModelError.noUsableBrief }
 
-        let whole = "\(request.header)\n\nArticle:\n\n\(text)"
+        let whole = request.prompt("Article:\n\n\(text)")
         if try await model.fits(whole) {
             await progress(.writing)
             do {
@@ -120,6 +174,7 @@ struct ArticleBriefMaker: Sendable {
     private func write(from prompt: String, about request: ArticleBriefRequest) async throws -> ArticleBrief {
         let numbers = BriefNumbers(request.checkedText)
         var usesGuided = true
+        var best: ArticleBrief?
         for _ in 0..<Self.attempts {
             try Task.checkCancellation()
             var draft: ArticleBrief?
@@ -139,10 +194,12 @@ struct ArticleBriefMaker: Sendable {
                 }
             }
             if let draft, let brief = Self.checked(draft, against: numbers) {
-                return brief
+                guard brief.takeaways.count < Self.enoughTakeaways else { return brief }
+                if brief.takeaways.count > best?.takeaways.count ?? 0 { best = brief }
             }
         }
-        throw BriefModelError.noUsableBrief
+        guard let best else { throw BriefModelError.noUsableBrief }
+        return best
     }
 
     /// The brief without the takeaways whose numbers are not in the article,
@@ -181,7 +238,7 @@ struct ArticleBriefMaker: Sendable {
             }
             guard !points.isEmpty else { throw BriefModelError.noUsableBrief }
             let list = points.map { "- \($0)" }
-            let prompt = "\(request.header)\n\nPoints from the article, in order:\n\n" + list.joined(separator: "\n")
+            let prompt = request.prompt("Points from the article, in order:\n\n" + list.joined(separator: "\n"))
             if try await model.fits(prompt) {
                 return prompt
             }
