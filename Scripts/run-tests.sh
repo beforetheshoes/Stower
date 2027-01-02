@@ -117,9 +117,10 @@ start_simulator iPad com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-1
 # simulator_tests <name> <id>
 # Without the logs Xcode gathers from a simulator after its last test: that took
 # half a minute each time, and once never ended. The results keep their pictures.
+# Without a folder to use, Xcode makes a new one in its DerivedData every time.
 simulator_tests() {
   rm -rf "$logs/$1.xcresult"
-  print "'$1' 1200 xcodebuild test-without-building -xctestrun ${(q)$(print $builds/Build/Products/*iphonesimulator*.xctestrun)} -destination id=$2 -resultBundlePath '$logs/$1.xcresult' -only-testing:StowerUITests -collect-test-diagnostics never"
+  print "'$1' 1200 xcodebuild test-without-building -xctestrun ${(q)$(print $builds/Build/Products/*iphonesimulator*.xctestrun)} -destination id=$2 -derivedDataPath ${(q)builds}/${1// /-} -resultBundlePath '$logs/$1.xcresult' -only-testing:StowerUITests -collect-test-diagnostics never"
 }
 together "$(simulator_tests 'iPhone tests' $phone)" "$(simulator_tests 'iPad tests' $pad)"
 
