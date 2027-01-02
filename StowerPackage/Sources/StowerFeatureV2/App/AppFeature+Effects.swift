@@ -66,15 +66,18 @@ extension AppFeature {
                 // age-gated and the orphan sweep quarantines for a
                 // week before deleting, so running shortly after a
                 // fresh install is safe.
-                let defaults = UserDefaults.standard
+                @Dependency(\.defaultAppStorage)
+                var defaults
                 let lastMaintenance = defaults.object(
                     forKey: "lastStorageMaintenanceDate"
                 ) as? Date
                 let isDue = lastMaintenance
                     .map { date.now.timeIntervalSince($0) >= 3 * 24 * 3600 } ?? true
                 if isDue {
-                    _ = try? await storageUsageClient.runMaintenance(.periodic)
-                    defaults.set(date.now, forKey: "lastStorageMaintenanceDate")
+                    // Cut short, it is still due at the next launch.
+                    if let report = try? await storageUsageClient.runMaintenance(.periodic), report.isFinished {
+                        defaults.set(date.now, forKey: "lastStorageMaintenanceDate")
+                    }
                 }
                 // Cloud-asset backfill: upload PDFs that predate
                 // the asset store and (past the gate date) migrate

@@ -60,9 +60,10 @@ extension NeuralSpeechEngineClient {
             directory: modelsDirectory(),
             computeUnits: computeUnits
         )
+        let preparation = SharedPreparation { try await manager.initialize() }
         return NeuralSpeechEngineClient(
             isReady: { await manager.isAvailable() },
-            prepare: { try await manager.initialize() },
+            prepare: { try await preparation.run() },
             synthesize: { text, voice, speed in
                 let result = try await manager.synthesizeDetailed(
                     text: text,
@@ -99,6 +100,32 @@ extension NeuralSpeechEngineClient {
         values.isExcludedFromBackup = true
         try? directory.setResourceValues(values)
         return directory
+    }
+}
+
+/// Lets everyone who needs the voice wait for the same download.
+///
+/// Each skip starts the reading again. While the voice is still on its way,
+/// that would start another download into the same folder, and the two remove
+/// each other's files. Nor does stopping the reading throw away what has
+/// arrived: the download goes on for the next time.
+actor SharedPreparation {
+    private let work: @Sendable () async throws -> Void
+    private var current: Task<Void, any Error>?
+
+    init(_ work: @escaping @Sendable () async throws -> Void) {
+        self.work = work
+    }
+
+    func run() async throws {
+        if let current {
+            return try await current.value
+        }
+        let work = self.work
+        let task = Task { try await work() }
+        current = task
+        defer { current = nil }
+        try await task.value
     }
 }
 

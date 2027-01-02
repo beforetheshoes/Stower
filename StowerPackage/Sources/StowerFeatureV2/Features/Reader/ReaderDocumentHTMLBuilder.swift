@@ -14,9 +14,9 @@ import AppKit
 /// The generated HTML is a complete document with:
 ///   - inlined CSS from the user's `ReaderAppearanceSettings`
 ///   - semantic HTML5 elements (<h1>, <p>, <blockquote>, etc.)
-///   - `data-block-index` attributes on each block so the TTS highlighter and
+///   - `data-block-index` attributes on each block so restoring a position and
 ///     the scroll-position tracker can target blocks by stable index
-///   - a small runtime JavaScript that exposes `stowerHighlight(index)`,
+///   - a small runtime JavaScript that exposes
 ///     `stowerScrollToBlock(index)`, and posts reading progress events via
 ///     the `stowerReadingProgress` WKScriptMessageHandler
 ///
@@ -661,21 +661,11 @@ public enum ReaderDocumentHTMLBuilder {
     blockquote {
       margin: 20px 0;
     }
-    .stower-highlight {
-      background: rgba(255, 220, 0, 0.28);
-      border-radius: 6px;
-      transition: background 0.18s ease-out;
-    }
-    @media (prefers-color-scheme: dark) {
-      .stower-highlight { background: rgba(255, 220, 0, 0.2); }
-    }
     """
 
     // MARK: - Runtime JS
 
-    /// The in-page runtime. Exposes three functions on `window`:
-    ///   - `stowerHighlight(index)` — add/remove the TTS highlight class and
-    ///     scroll into view when the block is off-screen.
+    /// The in-page runtime. Exposes two functions on `window`:
     ///   - `stowerScrollToBlock(index)` — jump to a block instantly (used for
     ///     reading-position restoration on load).
     ///   - `stowerGetTopBlockIndex()` — returns the `data-block-index` of the
@@ -685,7 +675,6 @@ public enum ReaderDocumentHTMLBuilder {
     ///     the iOS 18 SwiftUI `WebPage` API surface.
     private static let runtimeJS = """
     (function() {
-      var currentHighlight = null;
       var horizontalLockScheduled = false;
 
       function lockHorizontalScroll() {
@@ -706,25 +695,6 @@ public enum ReaderDocumentHTMLBuilder {
       window.addEventListener('scroll', scheduleHorizontalLock, { passive: true });
       window.addEventListener('touchmove', scheduleHorizontalLock, { passive: true });
       window.addEventListener('load', lockHorizontalScroll, { once: true });
-
-      window.stowerHighlight = function(index) {
-        if (currentHighlight) {
-          currentHighlight.classList.remove('stower-highlight');
-          currentHighlight = null;
-        }
-        if (index == null || index < 0) return;
-        if (typeof window.stowerReleaseAnchor === 'function') { window.stowerReleaseAnchor(); }
-        var el = document.getElementById('stower-block-' + index);
-        if (!el) return;
-        el.classList.add('stower-highlight');
-        currentHighlight = el;
-        var rect = el.getBoundingClientRect();
-        if (rect.top < 60 || rect.bottom > window.innerHeight - 60) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      };
-
-      window.stowerClearHighlight = function() { window.stowerHighlight(null); };
 
       window.stowerScrollToBlock = function(index) {
         if (index == null || index < 0) return;

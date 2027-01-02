@@ -50,6 +50,10 @@ extension StowerDatabase {
                 SavedArticleCaptureChunkSyncTable.self,
                 SavedAssetManifestSyncTable.self,
                 containerIdentifier: StowerDatabase.cloudKitContainerID,
+                // Left alone it starts here, while iOS may have started the
+                // app in the background, and writes to the database there.
+                // `start` below is called once Stower is opened.
+                startImmediately: DatabaseSuspensionObserver.isSupported ? false : nil,
                 delegate: delegate
             )
 
@@ -65,6 +69,16 @@ extension StowerDatabase {
 
             let startImpl: @Sendable () async throws -> Void = {
                 continuation.yield(CloudSyncStatus(state: .starting))
+                // Before the account is checked: the engine is what notices
+                // that someone has signed in to iCloud later.
+                do {
+                    try await syncEngine.start()
+                } catch {
+                    let detailed = detailedErrorDescription(error)
+                    kCloudSyncLogger.error("CloudKit syncEngine.start() failed: \(detailed, privacy: .public)")
+                    continuation.yield(CloudSyncStatus(state: .error(detailed)))
+                    throw error
+                }
 #if canImport(CloudKit)
                 do {
                     let accountStatus = try await CKContainer(
@@ -85,14 +99,6 @@ extension StowerDatabase {
                     return
                 }
 #endif
-                do {
-                    try await syncEngine.start()
-                } catch {
-                    let detailed = detailedErrorDescription(error)
-                    kCloudSyncLogger.error("CloudKit syncEngine.start() failed: \(detailed, privacy: .public)")
-                    continuation.yield(CloudSyncStatus(state: .error(detailed)))
-                    throw error
-                }
                 continuation.yield(CloudSyncStatus(state: .available))
                 do {
                     let resent = try await resendRecordsMissingFromICloud(in: database)

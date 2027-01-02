@@ -105,7 +105,7 @@ struct ReaderFinishedCaptureTests {
         let store = store(clock: clock, finished: finishedItem)
         await store.send(.contentStatusChanged(ItemContentStatus(processingState: .extracting, isProvisional: true)))
         let passages = ReaderSpeechTextBuilder.speechBlocks(document: early)
-        await store.send(.speech(.listenTapped(blocks: passages)))
+        await store.send(.speech(.listenTapped(blocks: passages, title: "")))
         #expect(store.state.speech.isSpeaking)
 
         await store.send(.contentStatusChanged(ItemContentStatus(processingState: .ready, captureVersion: 1)))

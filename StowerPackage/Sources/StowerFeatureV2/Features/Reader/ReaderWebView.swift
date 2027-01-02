@@ -79,6 +79,35 @@ final class ReaderWebViewSession {
         previousPage = nil
     }
 
+    private var spokenPassage: ReaderSpokenPassage?
+    private var followRequestShown = 0
+    private var spokenPassageTask: Task<Void, Never>?
+
+    /// Shows what is being read aloud. A page does not answer while the phone
+    /// is locked, so it is told only the latest passage, not each in turn.
+    func show(_ passage: ReaderSpokenPassage?, whenFollowingChanges followingChanged: @escaping (Bool) -> Void) {
+        let isAsking = spokenPassageTask != nil
+        spokenPassage = passage
+        guard !isAsking else { return }
+        spokenPassageTask = Task {
+            repeat {
+                let asked = spokenPassage
+                guard let page else { break }
+                if let asked {
+                    let mustFollow = asked.followRequest != followRequestShown
+                    if let follows = await ReaderSpokenPassagePage.show(asked, mustFollow: mustFollow, on: page) {
+                        followRequestShown = asked.followRequest
+                        followingChanged(follows)
+                    }
+                } else {
+                    await ReaderSpokenPassagePage.clear(on: page)
+                }
+                if asked == spokenPassage { break }
+            } while true
+            spokenPassageTask = nil
+        }
+    }
+
     /// Starts the video the reader tapped, now that its player is ready.
     func playVideo() {
         guard let page else { return }
@@ -118,8 +147,7 @@ final class ReaderWebViewSession {
 /// CSS is injected directly into the HTML before loading; live theme/font
 /// changes use JavaScript to update the `<style id="stower-reader-css">` in
 /// place. Reading position is polled from the page and persisted via
-/// `onReadingProgress`. TTS highlighting is driven by the `highlightedBlockIndex`
-/// binding and mapped through `ReaderWebPageFactory.runHighlight`.
+/// `onReadingProgress`. What is being read aloud arrives as `spokenPassage`.
 public struct ReaderWebView: View {
     let htmlSourceProvider: () -> ReaderHTMLSource
     let sourceURL: String?
@@ -132,7 +160,8 @@ public struct ReaderWebView: View {
     let insets: ReaderInsets
     let isWebViewFormat: Bool
     let usesNativeCapture: Bool
-    let highlightedBlockIndex: Int?
+    let spokenPassage: ReaderSpokenPassage?
+    let onFollowingSpeechChanged: (Bool) -> Void
     let restoreBlockIndex: Int?
     let scrollRequest: ReaderScrollRequest?
     /// The article's sections, which an original page is searched for.
@@ -167,7 +196,8 @@ public struct ReaderWebView: View {
         insets: ReaderInsets = .zero,
         isWebViewFormat: Bool = false,
         usesNativeCapture: Bool = false,
-        highlightedBlockIndex: Int? = nil,
+        spokenPassage: ReaderSpokenPassage? = nil,
+        onFollowingSpeechChanged: @escaping (Bool) -> Void = { _ in },
         restoreBlockIndex: Int? = nil,
         scrollRequest: ReaderScrollRequest? = nil,
         contents: [ReaderContentsEntry] = [],
@@ -191,7 +221,8 @@ public struct ReaderWebView: View {
             insets: insets,
             isWebViewFormat: isWebViewFormat,
             usesNativeCapture: usesNativeCapture,
-            highlightedBlockIndex: highlightedBlockIndex,
+            spokenPassage: spokenPassage,
+            onFollowingSpeechChanged: onFollowingSpeechChanged,
             restoreBlockIndex: restoreBlockIndex,
             scrollRequest: scrollRequest,
             contents: contents,
@@ -220,7 +251,8 @@ public struct ReaderWebView: View {
         insets: ReaderInsets = .zero,
         isWebViewFormat: Bool = false,
         usesNativeCapture: Bool = false,
-        highlightedBlockIndex: Int? = nil,
+        spokenPassage: ReaderSpokenPassage? = nil,
+        onFollowingSpeechChanged: @escaping (Bool) -> Void = { _ in },
         restoreBlockIndex: Int? = nil,
         scrollRequest: ReaderScrollRequest? = nil,
         contents: [ReaderContentsEntry] = [],
@@ -243,7 +275,8 @@ public struct ReaderWebView: View {
         self.insets = insets
         self.isWebViewFormat = isWebViewFormat
         self.usesNativeCapture = usesNativeCapture
-        self.highlightedBlockIndex = highlightedBlockIndex
+        self.spokenPassage = spokenPassage
+        self.onFollowingSpeechChanged = onFollowingSpeechChanged
         self.restoreBlockIndex = restoreBlockIndex
         self.scrollRequest = scrollRequest
         self.contents = contents
@@ -320,8 +353,11 @@ public struct ReaderWebView: View {
                 Task { await finishLoading() }
             }
         }
-        .onChange(of: highlightedBlockIndex) { _, newValue in
-            runHighlight(newValue)
+        .onChange(of: isWebViewFormat ? .zero : insets, initial: true) { _, covered in
+            ReaderProgressCoordinator.shared.insets = covered
+        }
+        .onChange(of: spokenPassage) { _, passage in
+            session.show(passage, whenFollowingChanges: onFollowingSpeechChanged)
         }
         .onChange(of: scrollRequest) { _, request in
             guard let request, let page = session.page else { return }
@@ -732,16 +768,6 @@ public struct ReaderWebView: View {
             fontScale: fontScale,
             insets: session.insets
         )
-    }
-
-    // MARK: - Highlight
-
-    @MainActor
-    private func runHighlight(_ index: Int?) {
-        guard let page = session.page else { return }
-        Task {
-            await ReaderWebPageFactory.runHighlight(index, on: page)
-        }
     }
 
     // MARK: - Restore reading position

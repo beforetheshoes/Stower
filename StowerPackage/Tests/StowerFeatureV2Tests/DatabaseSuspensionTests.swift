@@ -36,6 +36,44 @@ struct DatabaseSuspensionTests {
         #endif
     }
 
+    // MARK: - Who may lock the database
+
+    @Test
+    func aShortcutInTheBackgroundGetsTheDatabaseOnlyWhileItRuns() async {
+        let isAllowed = LockIsolated(true)
+        let access = DatabaseAccess { isAllowed.setValue($0) }
+        access.didEnterBackground()
+        #expect(!isAllowed.value)
+
+        await access.withDatabaseAvailable {
+            await access.withDatabaseAvailable {
+                #expect(isAllowed.value)
+            }
+            #expect(isAllowed.value)
+        }
+        #expect(!isAllowed.value)
+    }
+
+    @Test
+    func openingStowerDuringAShortcutKeepsTheDatabaseAvailable() async {
+        let isAllowed = LockIsolated(true)
+        let access = DatabaseAccess { isAllowed.setValue($0) }
+        access.didEnterBackground()
+        await access.withDatabaseAvailable { access.didEnterForeground() }
+        #expect(isAllowed.value)
+    }
+
+    @Test
+    func leavingStowerDuringAShortcutLocksTheDatabaseOnceItIsDone() async {
+        let isAllowed = LockIsolated(true)
+        let access = DatabaseAccess { isAllowed.setValue($0) }
+        await access.withDatabaseAvailable {
+            access.didEnterBackground()
+            #expect(isAllowed.value)
+        }
+        #expect(!isAllowed.value)
+    }
+
     // MARK: - Recognising suspension errors
 
     @Test
