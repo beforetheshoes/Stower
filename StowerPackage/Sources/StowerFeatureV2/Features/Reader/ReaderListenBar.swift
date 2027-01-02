@@ -38,7 +38,7 @@ struct ReaderListenBar: View {
             .padding(.vertical, 6)
             .background {
                 // A tap between the buttons, or on one that is off, would go
-                // to the page behind and hide the toolbar.
+                // through to the page and hide the toolbar.
                 Color.clear
                     .contentShape(.rect(cornerRadius: 30))
                     .onTapGesture {}
