@@ -187,7 +187,9 @@ public struct AppView: View {
             .environment(\.flexokiPalette, palette)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    if !store.failedImports.isEmpty {
+                    // It would cover the controls for what is being read, and
+                    // nothing in it is lost by waiting until they are gone.
+                    if !store.failedImports.isEmpty, readerSession.listenBarHeight == 0 {
                         importFailureNotice(imports: store.failedImports, palette: palette)
                     }
                     if let message = store.startupErrorMessage {
@@ -224,7 +226,7 @@ public struct AppView: View {
                 .frame(maxWidth: 480)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.bottom, 8 + readerSession.listenBarHeight)
                 .animation(.snappy(duration: 0.3), value: store.pendingSaveCount)
                 .animation(.snappy(duration: 0.3), value: store.library.isImportingFile)
                 .animation(.snappy(duration: 0.3), value: store.recentlyCompletedItem?.id)

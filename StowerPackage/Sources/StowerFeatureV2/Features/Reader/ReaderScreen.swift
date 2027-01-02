@@ -12,7 +12,7 @@ import WebKit
 /// failed to scale on large documents.
 public struct ReaderScreen: View {
     @Bindable var store: StoreOf<ReaderFeature>
-    @Bindable private var session: ReaderWebSession
+    @Bindable var session: ReaderWebSession
     @State private var noticePlacement = ReaderNoticePlacement()
     @ScaledMetric(relativeTo: .body)
     private var dynamicBodySize: CGFloat = 19
@@ -20,7 +20,7 @@ public struct ReaderScreen: View {
     private let onToggleReaderFocus: (() -> Void)?
     /// The safe-area insets measured while chrome is visible. Held steady
     /// while chrome is hidden so the page never reflows under the bar.
-    @State private var readerInsets: ReaderInsets = .zero
+    @State var readerInsets: ReaderInsets = .zero
     #if os(iOS)
     @Environment(\.horizontalSizeClass)
     private var horizontalSizeClass
@@ -30,7 +30,7 @@ public struct ReaderScreen: View {
     /// `FlexokiPalette` is a cheap value type and tracking it through
     /// `@Environment` here would collide with the listen/AI highlight tints
     /// that conditionally override `.tint` on individual buttons.
-    private var palette: FlexokiPalette { store.appearance.palette }
+    var palette: FlexokiPalette { store.appearance.palette }
 
     public init(
         store: StoreOf<ReaderFeature>,
@@ -47,6 +47,7 @@ public struct ReaderScreen: View {
     public var body: some View {
         content
             .background(store.appearance.backgroundColor)
+            .overlay(alignment: .bottom) { listenBar }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if store.showsProgressBar {
                     readerProgressHeader(fraction: store.progressFraction)
@@ -549,7 +550,8 @@ public struct ReaderScreen: View {
                     insets: pageInsets,
                     isWebViewFormat: store.effectiveRenderFormat == .webView,
                     usesNativeCapture: item.captureVersion > 0,
-                    highlightedBlockIndex: store.speech.currentBlockIndex,
+                    spokenPassage: spokenPassage,
+                    onFollowingSpeechChanged: { store.send(.speech(.followingChanged($0))) },
                     restoreBlockIndex: item.lastReadBlockIndex,
                     scrollRequest: store.scrollRequest,
                     contents: store.contents,
@@ -687,6 +689,8 @@ public struct ReaderScreen: View {
 
     private var pageInsets: ReaderInsets {
         var insets = readerInsets
+        // The end of the article has to come clear of the Listen controls.
+        insets.bottom += session.listenBarHeight
         if visibleNotice != nil { insets.notice = noticePlacement.height }
         return insets
     }
@@ -805,67 +809,6 @@ public struct ReaderScreen: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// MARK: - Listen toolbar button
-
-extension ReaderScreen {
-    @ViewBuilder private var listenToolbarButton: some View {
-        let isActive = store.speech.isSpeaking && !store.speech.isPaused
-        Button {
-            session.isListenPanelPresented.toggle()
-        } label: {
-            Label("Listen", systemImage: listenButtonSymbol)
-        }
-        // No explicit buttonStyle — the toolbar already renders items as
-        // Liquid Glass automatically on iOS 26 / macOS 26. Adding
-        // `.buttonStyle(.glass)` with a forced tint on top rendered as a
-        // solid filled capsule, which is the opposite of what we want.
-        // The active-state tint only kicks in while speech is running so
-        // the symbol shifts to the secondary accent; otherwise the button
-        // inherits the window's `palette.primary` tint naturally.
-        .tint(isActive ? palette.secondary : nil)
-        .popover(isPresented: $session.isListenPanelPresented, arrowEdge: .top) {
-            listenPanelContent
-                .frame(width: 320)
-                .padding(16)
-                .presentationCompactAdaptation(.popover)
-        }
-    }
-
-    private var listenButtonSymbol: String {
-        if store.speech.isSpeaking {
-            return store.speech.isPaused ? "speaker.slash" : "speaker.wave.2.fill"
-        }
-        return "speaker.wave.2"
-    }
-
-    @ViewBuilder private var listenPanelContent: some View {
-        // Start from block-level speech output (one unit per paragraph /
-        // heading / list / etc.) and then expand each block into
-        // sentence-level units so the Listen skip buttons move by
-        // sentence instead of by paragraph. Sentences inherit their
-        // parent block's `index` (for scroll / highlight) but get a
-        // fresh monotonic `sequence` the feature uses for skip
-        // filtering.
-        let blockLevel = ReaderSpeechTextBuilder.speechBlocks(
-            item: store.item,
-            document: store.document
-        )
-        let speechBlocks = ReaderSpeechTextBuilder.sentenceSplit(blockLevel)
-        ReaderListenControls(
-            speech: store.speech,
-            speechBlocks: speechBlocks,
-            onListen: { store.send(.speech(.listenTapped(blocks: speechBlocks))) },
-            onPause: { store.send(.speech(.pauseTapped)) },
-            onResume: { store.send(.speech(.resumeTapped)) },
-            onStop: { store.send(.speech(.stopTapped)) },
-            onSkipBackward: { store.send(.speech(.skipBackwardTapped)) },
-            onSkipForward: { store.send(.speech(.skipForwardTapped)) },
-            onRateChanged: { store.send(.speech(.rateChanged($0))) },
-            onVoiceChanged: { store.send(.speech(.voiceChanged($0))) }
-        )
     }
 }
 

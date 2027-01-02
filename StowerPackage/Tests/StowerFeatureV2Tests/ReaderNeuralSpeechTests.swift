@@ -40,9 +40,13 @@ struct ReaderNeuralSpeechTests {
             }
         }
 
-        await store.send(.listenTapped(blocks: [block])) {
+        await store.send(.listenTapped(blocks: [block], title: "")) {
             $0.isSpeaking = true
             $0.currentBlocks = [block]
+        }
+        await store.receive(.startFound(sequence: nil)) {
+            $0.currentSequence = 0
+            $0.followRequest = 1
         }
         #expect(configs.value == [ReaderSpeechClient.Config(voice: .bella, rate: 1.2)])
 
@@ -51,20 +55,48 @@ struct ReaderNeuralSpeechTests {
             $0.isPreparingVoice = true
         }
 
-        continuation.yield(.didStart(blockIndex: 3, sequence: 0))
-        await store.receive(.speechEvent(.didStart(blockIndex: 3, sequence: 0))) {
+        continuation.yield(.didStart(sequence: 0))
+        await store.receive(.speechEvent(.didStart(sequence: 0))) {
             $0.isPreparingVoice = false
-            $0.currentBlockIndex = 3
-            $0.currentSequence = 0
         }
 
         continuation.yield(.didFinishAll)
         await store.receive(.speechEvent(.didFinishAll)) {
             $0.isSpeaking = false
-            $0.currentBlockIndex = nil
             $0.currentSequence = nil
+            $0.currentBlocks = []
         }
         continuation.finish()
+    }
+
+    /// Two downloads at once removed each other's files, so skipping before
+    /// the voice had arrived ended the reading with an error.
+    @Test
+    func skippingWhileTheVoiceArrivesDoesNotStartAnotherDownload() async throws {
+        struct Offline: Error {}
+        let downloads = LockIsolated(0)
+        let (arrived, arrives) = AsyncStream<Void>.makeStream()
+        let preparation = SharedPreparation {
+            downloads.withValue { $0 += 1 }
+            for await _ in arrived { break }
+            if downloads.value == 2 {
+                throw Offline()
+            }
+        }
+
+        let readings = (0..<5).map { _ in Task { try await preparation.run() } }
+        readings[0].cancel()
+        while downloads.value == 0 { await Task.yield() }
+        for _ in 0..<100 { await Task.yield() }
+        arrives.yield()
+        for reading in readings { try await reading.value }
+        #expect(downloads.value == 1)
+
+        // One that failed is tried again by the next reading.
+        arrives.finish()
+        await #expect(throws: Offline.self) { try await preparation.run() }
+        try await preparation.run()
+        #expect(downloads.value == 3)
     }
 
     @MainActor
@@ -85,9 +117,13 @@ struct ReaderNeuralSpeechTests {
             }
         }
 
-        await store.send(.listenTapped(blocks: [block])) {
+        await store.send(.listenTapped(blocks: [block], title: "")) {
             $0.isSpeaking = true
             $0.currentBlocks = [block]
+        }
+        await store.receive(.startFound(sequence: nil)) {
+            $0.currentSequence = 0
+            $0.followRequest = 1
         }
         await store.receive(.speechEvent(.preparingVoice)) {
             $0.isPreparingVoice = true
@@ -95,6 +131,8 @@ struct ReaderNeuralSpeechTests {
         await store.receive(.speechFailed("The voice could not be downloaded.")) {
             $0.isSpeaking = false
             $0.isPreparingVoice = false
+            $0.currentSequence = nil
+            $0.currentBlocks = []
             $0.errorMessage = "The voice could not be downloaded."
         }
     }

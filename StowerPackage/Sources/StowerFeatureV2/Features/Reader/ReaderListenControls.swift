@@ -36,28 +36,6 @@ struct ReaderListenControls: View {
 
     // MARK: - Playback
 
-    /// Whether the currently-speaking sentence is the first queued
-    /// unit. Used to dim the skip-backward button so it doesn't pretend
-    /// to do something it can't. Uses `sequence` rather than
-    /// `blockIndex` because a single document block expands into many
-    /// sentences that all share an index.
-    private var isAtFirstBlock: Bool {
-        guard let current = speech.currentSequence,
-              let first = speech.currentBlocks.first?.sequence else {
-            return true
-        }
-        return current <= first
-    }
-
-    /// Whether the currently-speaking sentence is the last queued unit.
-    private var isAtLastBlock: Bool {
-        guard let current = speech.currentSequence,
-              let last = speech.currentBlocks.last?.sequence else {
-            return true
-        }
-        return current >= last
-    }
-
     @ViewBuilder private var playbackRow: some View {
         HStack(spacing: 10) {
             if speech.isSpeaking {
@@ -67,7 +45,7 @@ struct ReaderListenControls: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
-                .disabled(isAtFirstBlock)
+                .disabled(!speech.canSkipBackward)
                 .accessibilityLabel("Previous section")
                 .help("Previous section")
 
@@ -96,7 +74,7 @@ struct ReaderListenControls: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
-                .disabled(isAtLastBlock)
+                .disabled(!speech.canSkipForward)
                 .accessibilityLabel("Next section")
                 .help("Next section")
 
