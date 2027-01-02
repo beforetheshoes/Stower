@@ -2,24 +2,6 @@ import Foundation
 import StowerData
 import SwiftSoup
 
-struct RenderedArticleExtraction: Equatable, Sendable {
-    var title: String
-    var canonicalURL: String?
-    var author: String?
-    var publishedAt: Date?
-    var siteName: String?
-    var heroImageURL: String?
-    var readerHTML: String
-    var plainText: String
-    var isInteractive: Bool
-    var warnings: [String]
-
-    /// Whether the image at `source` is part of the article.
-    func shows(image source: String) -> Bool {
-        !source.isEmpty && readerHTML.contains(source.replacingOccurrences(of: "&", with: "&amp;"))
-    }
-}
-
 extension MozillaReadabilityResult {
     /// The bundled Mozilla Readability library, to run inside a page.
     static func scriptSource() -> String? {
@@ -230,9 +212,10 @@ enum RenderedArticleExtractor {
         let firstImage = try article.select("img[src]").array().first { couldBeHero($0) && !DrawnFigures.isDrawn((try? $0.attr("src")) ?? "") }?.attr("abs:src")
 
         let title = metadata.title
+        let standfirst = metadata.deck.flatMap { repeatsOpening($0, of: articleText) ? nil : $0 }
         let header = makeHeader(
             title: title,
-            deck: metadata.deck.flatMap { repeatsOpening($0, of: articleText) ? nil : $0 },
+            deck: standfirst,
             author: metadata.author,
             published: metadata.publishedRaw,
             siteName: metadata.siteName
@@ -259,6 +242,7 @@ enum RenderedArticleExtractor {
             publishedAt: metadata.publishedRaw.flatMap(parseDate),
             siteName: metadata.siteName,
             heroImageURL: metadata.heroImageURL ?? firstImage,
+            standfirst: standfirst,
             readerHTML: readerHTML,
             plainText: articleText,
             isInteractive: isInteractive,

@@ -26,15 +26,18 @@ public struct LibraryRequest: FetchKeyRequest {
         public let items: [SavedItem]
         public let tags: [Tag]
         public let storageInfoByID: [UUID: ItemStorageInfo]
+        public let notesByID: [UUID: LibraryRowNote]
 
         public init(
             items: [SavedItem] = [],
             tags: [Tag] = [],
-            storageInfoByID: [UUID: ItemStorageInfo] = [:]
+            storageInfoByID: [UUID: ItemStorageInfo] = [:],
+            notesByID: [UUID: LibraryRowNote] = [:]
         ) {
             self.items = items
             self.tags = tags
             self.storageInfoByID = storageInfoByID
+            self.notesByID = notesByID
         }
     }
 
@@ -64,7 +67,8 @@ public struct LibraryRequest: FetchKeyRequest {
         return Value(
             items: items,
             tags: tags,
-            storageInfoByID: Dictionary(uniqueKeysWithValues: storage.map { ($0.itemID, $0) })
+            storageInfoByID: Dictionary(uniqueKeysWithValues: storage.map { ($0.itemID, $0) }),
+            notesByID: try LibraryQueries.rowNotes(db, items: items)
         )
     }
 }

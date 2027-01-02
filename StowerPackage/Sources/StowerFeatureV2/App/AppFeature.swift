@@ -37,6 +37,7 @@ public struct AppFeature {
         /// an article to show for it.
         var sharedSaveToOpen: UUID?
         public var sync = SyncFeature.State()
+        var briefQueue = BriefQueueFeature.State()
         /// The ordered item IDs the reader was opened from. Next/previous
         /// walk this snapshot, so marking the open article read (which
         /// removes it from Inbox) does not strand navigation.
@@ -192,6 +193,7 @@ public struct AppFeature {
 
         case ingestion(IngestionFeature.Action)
         case sync(SyncFeature.Action)
+        case briefQueue(BriefQueueFeature.Action)
         case sidebar(SidebarFeature.Action)
         case library(LibraryFeature.Action)
         case settings(SettingsFeature.Action)
@@ -224,7 +226,7 @@ public struct AppFeature {
     @Dependency(\.context)
     var context
 
-    // The two children are defined once. They run inside their `Scope`s,
+    // These children are defined once. They run inside their `Scope`s,
     // and `sceneDidEnterBackground` / `sceneDidBecomeActive` also run them
     // directly, in the same pass. Anything attached to a child — a
     // dependency override, say — goes here so both paths get it.
@@ -234,6 +236,10 @@ public struct AppFeature {
 
     private var syncFeature: some ReducerOf<SyncFeature> {
         SyncFeature()
+    }
+
+    private var briefQueueFeature: some ReducerOf<BriefQueueFeature> {
+        BriefQueueFeature()
     }
 
     public var body: some ReducerOf<Self> {
@@ -273,6 +279,9 @@ public struct AppFeature {
         }
         Scope(\.sync, action: \.sync) {
             syncFeature
+        }
+        Scope(\.briefQueue, action: \.briefQueue) {
+            briefQueueFeature
         }
         Scope(\.sidebar, action: \.sidebar) {
             SidebarFeature()
@@ -428,7 +437,8 @@ public struct AppFeature {
                         .map(Action.sync),
                     ingestionFeature
                         .reduce(into: &state.ingestion, action: .sceneDidEnterBackground)
-                        .map(Action.ingestion)
+                        .map(Action.ingestion),
+                    runBriefQueue(.sceneDidEnterBackground, state: &state)
                 )
 
             case .lastArticleRestored(let itemID):
@@ -459,7 +469,7 @@ public struct AppFeature {
             case .startupFinished:
                 state.startupFinished = true
                 state.startupErrorMessage = nil
-                return .none
+                return runBriefQueue(.workMayBeWaiting, state: &state)
 
             case .startupFailed(let message):
                 state.startupFinished = true
@@ -494,7 +504,11 @@ public struct AppFeature {
                 // until some later launch. `ingestionCoordinator` serializes
                 // the two drains, so overlapping is safe.
                 state.isSceneInBackground = false
-                var effects: [EffectOf<Self>] = [.send(.ingestion(.drainRequested))]
+                // The drain's end starts the queue again.
+                var effects: [EffectOf<Self>] = [
+                    .send(.ingestion(.drainRequested)),
+                    runBriefQueue(.sceneDidBecomeActive, state: &state),
+                ]
                 // Anything the background transition cut short runs now.
                 if state.startupMaintenancePending {
                     state.startupMaintenancePending = false
@@ -812,7 +826,22 @@ public struct AppFeature {
                 guard wasRefresh, state.reader?.itemID == item.id else { return drain }
                 return .merge(drain, .send(.reader(.presented(.retryFinished(item)))))
 
-            case .library, .settings, .reader, .ingestion, .sync, .siteVerification:
+            case .ingestion(.drainFinished):
+                // Saves come first: nothing is summarized until startup's
+                // own are in.
+                guard state.startupFinished else { return .none }
+                return runBriefQueue(.workMayBeWaiting, state: &state)
+
+            case .reader(.presented(.ai(.panelOpened))):
+                return runBriefQueue(.holdChanged(true), state: &state)
+
+            case .reader(.presented(.ai(.cancelAll))):
+                return runBriefQueue(.holdChanged(false), state: &state)
+
+            case .settings(.makesBriefsChanged):
+                return runBriefQueue(.settingChanged, state: &state)
+
+            case .library, .settings, .reader, .ingestion, .sync, .briefQueue, .siteVerification:
                 return .none
             }
         }
@@ -820,12 +849,21 @@ public struct AppFeature {
         .onChange(of: \.reader?.itemID) { _, itemID in
             Reduce { state, _ in
                 state.$lastOpenItemID.withLock { $0 = itemID?.uuidString ?? "" }
-                return .none
+                // Its Article Tools went with it.
+                return runBriefQueue(.holdChanged(false), state: &state)
             }
         }
         .onChange(of: \.articleBeingDeleted) { deleted, _ in
             Reduce { state, _ in finishDelete(deleted, state: state) }
         }
+    }
+
+    /// Runs the queue's reducer in this same pass, so that stopping it does
+    /// not wait a turn.
+    private func runBriefQueue(_ action: BriefQueueFeature.Action, state: inout State) -> EffectOf<Self> {
+        briefQueueFeature
+            .reduce(into: &state.briefQueue, action: action)
+            .map(Action.briefQueue)
     }
 
     enum CancelID {

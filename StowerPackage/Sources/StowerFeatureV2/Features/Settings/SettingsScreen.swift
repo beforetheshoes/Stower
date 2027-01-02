@@ -93,6 +93,23 @@ public struct SettingsScreen: View {
             }
 
             Section {
+                Toggle(
+                    "Summarize new saves automatically",
+                    isOn: $store.makesBriefs.sending(\.makesBriefsChanged)
+                )
+            } header: {
+                Text("Apple Intelligence")
+            } footer: {
+                Text(
+                    """
+                    Says in a line or two what each unread article is about. \
+                    Summaries are made on this device while Stower is open, \
+                    and nothing is sent anywhere.
+                    """
+                )
+            }
+
+            Section {
                 reextractionRows
             } header: {
                 Text("Reader")

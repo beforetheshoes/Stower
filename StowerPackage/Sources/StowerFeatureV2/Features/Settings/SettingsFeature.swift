@@ -58,6 +58,9 @@ public struct SettingsFeature {
     @ObservableState
     public struct State: Equatable {
         public var settings = ImageDownloadSettings()
+        /// Kept on this device, like the library's view options.
+        @Shared(.makesBriefsAutomatically)
+        var makesBriefs
         public var errorMessage: String?
         public var cloudSyncStatus: CloudSyncStatus = .starting
         public var diagnostics: SyncDiagnostics?
@@ -73,6 +76,7 @@ public struct SettingsFeature {
         case failed(String)
         case globalAutoDownloadChanged(Bool)
         case askForNewSourcesChanged(Bool)
+        case makesBriefsChanged(Bool)
         case save
         case saveFinished
         case saveFailed(String)
@@ -135,6 +139,10 @@ public struct SettingsFeature {
             case .askForNewSourcesChanged(let enabled):
                 state.settings.askForNewSources = enabled
                 return .send(.save)
+
+            case .makesBriefsChanged(let enabled):
+                state.$makesBriefs.withLock { $0 = enabled }
+                return .none
 
             case .save:
                 let repository = self.repository

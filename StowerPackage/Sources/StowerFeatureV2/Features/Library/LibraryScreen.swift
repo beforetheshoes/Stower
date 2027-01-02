@@ -415,7 +415,8 @@ public struct LibraryScreen: View {
             query: store.query,
             tags: resolvedTags(for: item),
             displayStyle: store.displayStyle,
-            isOffloaded: store.storageInfoByID[item.id]?.offloadedAt != nil
+            isOffloaded: store.storageInfoByID[item.id]?.offloadedAt != nil,
+            note: store.library.notesByID[item.id]
         )
         if usesSelection {
             row
