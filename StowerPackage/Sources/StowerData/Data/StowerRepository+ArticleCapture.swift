@@ -122,6 +122,43 @@ extension StowerRepository {
         }
     }
 
+    static func _saveCapturedText(
+        database: any DatabaseWriter
+    ) -> @Sendable (UUID, ReaderDocument, String) async throws -> Void {
+        { itemID, document, plainText in
+            @Dependency(\.date.now)
+            var now
+            let json = try String(bytes: JSONEncoder().encode(document), encoding: .utf8) ?? ""
+            let hash = sha256Hex(plainText)
+            try await database.write { [now] db in
+                try SavedItemContentLocalTable
+                    .find(itemID)
+                    .where { $0.documentJSON.eq("") }
+                    .update {
+                        $0.documentJSON = json
+                        $0.documentVersion = document.version
+                        $0.plainText = plainText
+                        $0.sourceHTMLHash = hash
+                        $0.updatedAt = now
+                    }
+                    .execute(db)
+            }
+        }
+    }
+
+    static func _fetchItemsMissingCapturedText(
+        database: any DatabaseWriter
+    ) -> @Sendable () async throws -> [UUID] {
+        {
+            try await database.read { db in
+                try SavedItemContentLocalTable
+                    .where { $0.captureVersion > 0 && $0.documentJSON.eq("") }
+                    .select(\.itemID)
+                    .fetchAll(db)
+            }
+        }
+    }
+
     static func _removeArticleCapture(
         database: any DatabaseWriter,
         scheduleSync: @escaping @Sendable () -> Void

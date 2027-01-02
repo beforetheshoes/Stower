@@ -56,6 +56,7 @@ extension AppFeature {
                 try? await cloudSyncClient.sendChanges()
                 await send(.startupFinished)
                 await send(.settings(.load))
+                await reportingErrors { try await CapturedText.recordMissing(in: repository) }
                 // Finished jobs are never read again; drop week-old ones.
                 _ = try? await repository.pruneProcessedIngestionJobs(
                     date.now.addingTimeInterval(-7 * 24 * 3600)

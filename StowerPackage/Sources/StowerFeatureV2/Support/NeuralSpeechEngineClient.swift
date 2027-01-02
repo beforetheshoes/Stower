@@ -42,10 +42,23 @@ public struct NeuralSpeechEngineClient: Sendable {
 }
 
 extension NeuralSpeechEngineClient {
+    /// Where each stage of the voice model runs. Shared between the Neural
+    /// Engine and the processor, these two stages mishandle sentences of 48
+    /// tokens, about one in twenty: after the first one, each throws and ends
+    /// the narration, and on some chips the app crashes. They are small, and
+    /// right on the processor alone.
+    static var computeUnits: KokoroAneComputeUnits {
+        var units = KokoroAneComputeUnits.default
+        units.postAlbert = .cpuOnly
+        units.alignment = .cpuOnly
+        return units
+    }
+
     public static var live: NeuralSpeechEngineClient {
         let manager = KokoroAneManager(
             defaultVoice: ReaderSpeechVoice.default.rawValue,
-            directory: modelsDirectory()
+            directory: modelsDirectory(),
+            computeUnits: computeUnits
         )
         return NeuralSpeechEngineClient(
             isReady: { await manager.isAvailable() },

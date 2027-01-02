@@ -12,6 +12,15 @@ struct ReaderNeuralSpeechTests {
         #expect(ReaderSpeechVoice.resolve("bm_george") == .george)
     }
 
+    /// The tests that run the real voice are opt-in, so this one holds the
+    /// setting they depend on in every run.
+    @Test
+    func stagesThatMishandleSomeSentencesRunOnTheProcessor() {
+        let units = NeuralSpeechEngineClient.computeUnits
+        #expect(units.postAlbert == .cpuOnly)
+        #expect(units.alignment == .cpuOnly)
+    }
+
     @MainActor
     @Test
     func listeningUsesTheChosenVoiceAndShowsPreparationUntilAudioStarts() async {
@@ -109,5 +118,25 @@ struct NeuralSpeechEngineIntegrationTests {
         // A higher speed yields a shorter clip for the same text.
         let fast = try await engine.synthesize("Stower reads this sentence aloud.", .heart, 1.5)
         #expect(fast.samples.count < normal.samples.count)
+    }
+
+    /// Each of these comes to 48 tokens, a length Core ML got wrong from the
+    /// second time on, which ended the narration with an error.
+    @Test
+    func liveEngineReadsSeveralSentencesOfTheSameLength() async throws {
+        let engine = NeuralSpeechEngineClient.live
+        try await engine.prepare()
+
+        for sentence in [
+            "Your next meeting is the design review at four.",
+            "Lunch with Sam moves to three, so plan ahead.",
+            "Opponent plays a one space jump at D ten.",
+            "Your next meeting is the design review at four.",
+        ] {
+            let audio = try await engine.synthesize(sentence, .heart, 1.0)
+            #expect(audio.samples.count > 12_000)
+            #expect(!audio.samples.contains { !$0.isFinite })
+            #expect(audio.samples.contains { abs($0) > 0.01 })
+        }
     }
 }
