@@ -71,24 +71,6 @@ public struct SyncFeature {
             switch action {
             case .onAppear:
                 let cloudSyncClient = self.cloudSyncClient
-                let clock = self.clock
-                let periodicSync: EffectOf<Self> =
-                    context == .live
-                    ? .run { _ in
-                        // CloudKit push delivery is not guaranteed (especially
-                        // on macOS). While the app is running, periodically
-                        // force a sync to pull remote changes.
-                        while !Task.isCancelled {
-                            do {
-                                try await clock.sleep(for: .seconds(120))
-                            } catch {
-                                return
-                            }
-                            try? await cloudSyncClient.sendChanges()
-                        }
-                    }
-                    .cancellable(id: CancelID.periodicSync, cancelInFlight: true)
-                    : .none
                 return .merge(
                     .run { send in
                         for await status in cloudSyncClient.statusStream() {
@@ -96,7 +78,8 @@ public struct SyncFeature {
                         }
                     }
                     .cancellable(id: CancelID.status, cancelInFlight: true),
-                    periodicSync
+                    // `start` does the first sync.
+                    periodicSync(startingNow: false)
                 )
 
             case .statusChanged(let status):
@@ -143,12 +126,19 @@ public struct SyncFeature {
                     state.isFollowUpRunning = false
                     state.followUpPending = true
                 }
-                return .cancel(id: CancelID.followUp)
+                // Syncing reads the database, and a read holds a lock too.
+                return .merge(
+                    .cancel(id: CancelID.followUp),
+                    .cancel(id: CancelID.periodicSync)
+                )
 
             case .sceneDidBecomeActive:
                 state.isSceneInBackground = false
-                guard state.followUpPending else { return .none }
-                return startFollowUp(state: &state)
+                // What arrived while the database was locked was lost, so ask
+                // for it again. While sync is starting, `start` does that.
+                let sync = periodicSync(startingNow: state.status.state != .starting)
+                guard state.followUpPending else { return sync }
+                return .merge(sync, startFollowUp(state: &state))
 
             case .resetAlert(.presented(.confirmReset)):
                 let repository = self.repository
@@ -172,6 +162,30 @@ public struct SyncFeature {
             }
         }
         .ifLet(\.$resetAlert, action: \.resetAlert)
+    }
+
+    /// Syncs every two minutes while Stower is in use, because notifications
+    /// about changes are not guaranteed to arrive, above all on the Mac.
+    private func periodicSync(startingNow: Bool) -> EffectOf<Self> {
+        let cloudSyncClient = self.cloudSyncClient
+        let clock = self.clock
+        let repeats = context == .live
+        guard startingNow || repeats else { return .none }
+        return .run { _ in
+            // The status stream reports a sync that fails.
+            if startingNow {
+                try? await cloudSyncClient.sendChanges()
+            }
+            while repeats, !Task.isCancelled {
+                do {
+                    try await clock.sleep(for: .seconds(120))
+                } catch {
+                    return
+                }
+                try? await cloudSyncClient.sendChanges()
+            }
+        }
+        .cancellable(id: CancelID.periodicSync, cancelInFlight: true)
     }
 
     /// Hydrates content for records that just arrived through CloudKit.

@@ -1,3 +1,4 @@
+import CloudKit
 import Dependencies
 import Foundation
 
@@ -41,9 +42,23 @@ actor CloudSyncCoordinator {
             // A newer sync superseded this one. Nothing went wrong, so the
             // status must not flip to an "Issue" the user would see in Settings.
             throw CancellationError()
+        } catch where error.isDatabaseSuspension {
+            // Stower went to the background. The next activation syncs again.
+            throw error
+        } catch let error as CKError where error.code == .notAuthenticated {
+            emit(CloudSyncStatus(state: .unavailable(error.localizedDescription), lastSyncAttempt: now))
+            throw error
         } catch {
             emit(CloudSyncStatus(state: .error(error.localizedDescription), lastSyncAttempt: now, lastSyncSuccess: nil))
             throw error
         }
+    }
+}
+
+extension Error {
+    /// Whether the coordinator has already said all there is to say about
+    /// this error, so that it must not be reported as a failed sync.
+    var isExpectedSyncInterruption: Bool {
+        self is CancellationError || isDatabaseSuspension || (self as? CKError)?.code == .notAuthenticated
     }
 }

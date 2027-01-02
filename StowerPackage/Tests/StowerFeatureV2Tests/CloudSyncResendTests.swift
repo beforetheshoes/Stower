@@ -141,21 +141,6 @@ struct CloudSyncResendTests {
         #expect(try await sentHash(in: fixture.database) == ArticleCapturePackage.sha256(Data("a saved page".utf8)))
     }
 
-    /// Empties the queue of what to send once `count` changes are in it, as
-    /// they are when they have been tried. The engine adds them in the
-    /// background while it is not running.
-    private func forgetQueuedChanges(_ count: Int, in database: any DatabaseWriter) async throws {
-        let table: QueryFragment = #""sqlitedata_icloud_pendingRecordZoneChanges""#
-        let deadline = ContinuousClock.now + .seconds(20)
-        var queued = 0
-        while queued < count, ContinuousClock.now < deadline {
-            queued = try await database.read { try #sql("SELECT count(*) FROM \(table)", as: Int.self).fetchOne($0) } ?? 0
-            await Task.yield()
-        }
-        try #require(queued == count)
-        try await database.write { try #sql("DELETE FROM \(table)").execute($0) }
-    }
-
     /// The hash in the last record that was sent.
     private func sentHash(in database: any DatabaseWriter) async throws -> String? {
         try await database.read { db in
@@ -163,4 +148,19 @@ struct CloudSyncResendTests {
             return record?.encryptedValues["sha256"] as? String
         }
     }
+}
+
+/// Empties the queue of what to send once `count` changes are in it, as
+/// they are when they have been tried. The engine adds them in the
+/// background while it is not running.
+func forgetQueuedChanges(_ count: Int, in database: any DatabaseWriter) async throws {
+    let table: QueryFragment = #""sqlitedata_icloud_pendingRecordZoneChanges""#
+    let deadline = ContinuousClock.now + .seconds(20)
+    var queued = 0
+    while queued < count, ContinuousClock.now < deadline {
+        queued = try await database.read { try #sql("SELECT count(*) FROM \(table)", as: Int.self).fetchOne($0) } ?? 0
+        await Task.yield()
+    }
+    try #require(queued == count)
+    try await database.write { try #sql("DELETE FROM \(table)").execute($0) }
 }
