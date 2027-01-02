@@ -162,6 +162,36 @@ struct SyncFeatureTests {
         #expect(scans.value == 1)
     }
 
+    /// Articles that arrive while the iPhone's database is locked are lost to
+    /// the sync engine, so opening Stower has to ask for them.
+    @Test
+    func openingStowerSyncs() async {
+        let syncs = LockIsolated(0)
+        var state = SyncFeature.State()
+        state.status = CloudSyncStatus(state: .available)
+        state.isSceneInBackground = true
+        let store = makeStore(state)
+        store.dependencies.cloudSyncClient.sendChanges = { syncs.withValue { $0 += 1 } }
+
+        await store.send(.sceneDidBecomeActive) {
+            $0.isSceneInBackground = false
+        }
+        await store.finish()
+        #expect(syncs.value == 1)
+    }
+
+    /// Starting does the first sync itself.
+    @Test
+    func openingStowerWhileSyncIsStartingDoesNotSyncTwice() async {
+        let syncs = LockIsolated(0)
+        let store = makeStore()
+        store.dependencies.cloudSyncClient.sendChanges = { syncs.withValue { $0 += 1 } }
+
+        await store.send(.sceneDidBecomeActive)
+        await store.finish()
+        #expect(syncs.value == 0)
+    }
+
     @Test
     func backgroundingARunningFollowUpMarksItPending() async {
         var state = SyncFeature.State()

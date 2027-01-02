@@ -28,11 +28,16 @@ extension DependencyValues {
     ) throws {
         let database = try StowerDatabase.makeDatabase()
         defaultDatabase = database
+        @Dependency(\.context)
+        var context
 
         if enableSync {
             let (client, engine) = StowerDatabase.makeCloudSyncClient(
                 database: database,
-                syncEngineDelegate: syncEngineDelegate
+                syncEngineDelegate: syncEngineDelegate,
+                recordSource: context == .live
+                    ? .live(containerIdentifier: StowerDatabase.cloudKitContainerID)
+                    : nil
             )
             cloudSyncClient = client
             if let engine { defaultSyncEngine = engine }
@@ -45,8 +50,6 @@ extension DependencyValues {
         )
         storageMaintenanceClient = .live(database: database)
         itemStorageClient = .live(database: database)
-        @Dependency(\.context)
-        var context
         if context == .live {
             cloudAssetClient = .live(containerIdentifier: StowerDatabase.cloudKitContainerID)
         }

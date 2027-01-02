@@ -10,7 +10,8 @@ private let kCloudSyncLogger = Logger.stower("CloudSync")
 extension StowerDatabase {
     static func makeCloudSyncClient(
         database: any DatabaseWriter,
-        syncEngineDelegate: (any SyncEngineDelegate)?
+        syncEngineDelegate: (any SyncEngineDelegate)?,
+        recordSource: CloudRecordSource? = nil
     ) -> (client: CloudSyncClient, syncEngine: SyncEngine?) {
         let (stream, continuation) = AsyncStream.makeStream(
             of: CloudSyncStatus.self,
@@ -47,8 +48,14 @@ extension StowerDatabase {
                 delegate: delegate
             )
 
+            let catchUp = recordSource.map { CloudCatchUp(database: database, source: $0) }
             let coordinator = CloudSyncCoordinator(
-                syncNow: { try await syncEngine.syncChanges() },
+                syncNow: {
+                    try await syncEngine.syncChanges()
+                    if let catchUp, try await catchUp.run() > 0 {
+                        try await syncEngine.sendChanges()
+                    }
+                },
                 emit: { continuation.yield($0) }
             )
 
@@ -94,6 +101,8 @@ extension StowerDatabase {
                 }
                 do {
                     try await coordinator.syncNow()
+                } catch where error.isExpectedSyncInterruption {
+                    throw error
                 } catch {
                     let detailed = detailedErrorDescription(error)
                     kCloudSyncLogger.error("CloudKit initial syncNow() failed: \(detailed, privacy: .public)")
@@ -104,6 +113,8 @@ extension StowerDatabase {
             let sendChangesImpl: @Sendable () async throws -> Void = {
                 do {
                     try await coordinator.syncNow()
+                } catch where error.isExpectedSyncInterruption {
+                    throw error
                 } catch {
                     let detailed = detailedErrorDescription(error)
                     kCloudSyncLogger.error("CloudKit sendChanges() failed: \(detailed, privacy: .public)")
