@@ -31,10 +31,8 @@ public struct LibraryShelfFeature {
         case prepare
     }
 
-    @Dependency(\.calendar)
-    var calendar
-    @Dependency(\.date)
-    var date
+    @Dependency(\.libraryShelfDay)
+    var today
     @Dependency(\.stowerRepository)
     var repository
 
@@ -42,8 +40,7 @@ public struct LibraryShelfFeature {
         Reduce { state, action in
             switch action {
             case .dayMayHaveChanged:
-                guard state.isEnabled else { return .none }
-                let day = LibraryShelfDay(date.now, calendar: calendar)
+                guard state.isEnabled, let day = today() else { return .none }
                 let related = repository.related
                 let articles = state.$articles
                 return .run { _ in
@@ -69,6 +66,31 @@ public struct LibraryShelfFeature {
                 return .cancel(id: CancelID.prepare)
             }
         }
+    }
+}
+
+private enum LibraryShelfDayKey: DependencyKey {
+    static var liveValue: @Sendable () -> LibraryShelfDay? {
+        {
+            @Dependency(\.calendar)
+            var calendar
+            @Dependency(\.date.now)
+            var now
+            return LibraryShelfDay(now, calendar: calendar)
+        }
+    }
+
+    /// No day, so no test fills a shelf without asking to.
+    static var testValue: @Sendable () -> LibraryShelfDay? {
+        { nil }
+    }
+}
+
+extension DependencyValues {
+    /// The day it is, for the shelf.
+    var libraryShelfDay: @Sendable () -> LibraryShelfDay? {
+        get { self[LibraryShelfDayKey.self] }
+        set { self[LibraryShelfDayKey.self] = newValue }
     }
 }
 

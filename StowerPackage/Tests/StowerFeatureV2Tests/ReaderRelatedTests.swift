@@ -8,7 +8,7 @@ import WebKit
 @MainActor
 @Suite
 struct ReaderRelatedTests {
-    private static let articles = [
+    nonisolated private static let articles = [
         RelatedArticle(id: UUID(1), title: "Comets & <b>dust</b>", siteName: "Harbor News", point: "Dust came back."),
         RelatedArticle(id: UUID(2), title: "The Moon"),
     ]
@@ -90,6 +90,41 @@ struct ReaderRelatedTests {
         #expect(try await waitUntil { reports.value.last == 1 })
     }
 
+    /// Reading aloud finds its place by words. Those of the list are not the
+    /// article's, and the article is over where its own text is.
+    @Test(.timeLimit(.minutes(1)))
+    func readingAloudTakesNoNoticeOfTheList() async throws {
+        let page = try await page(LockIsolated([]), opened: LockIsolated([]))
+        let missing = "A sentence that only the list has and that the article does not have."
+        let passages = (0..<10).map { SpeechBlock(index: $0, kind: .paragraph, text: "Block \($0)") }
+            + [SpeechBlock(index: 10, kind: .paragraph, text: missing)]
+        let many = (1...12).map { RelatedArticle(id: UUID($0), title: "Article \($0)", point: missing) }
+        await ReaderRelatedSection.show(many, on: page)
+
+        // The last block fills the window: there is nothing left to read.
+        _ = try await page.callJavaScript("""
+            var end = document.querySelector('[data-block-index="9"]').getBoundingClientRect().bottom;
+            window.scrollTo(0, end - innerHeight);
+            """)
+        #expect(await ReaderSpokenPassagePage.firstOnScreen(of: passages, insets: .zero, on: page) == nil)
+
+        for sequence in [9, 10] {
+            let passage = ReaderSpokenPassage(
+                passages: passages,
+                current: sequence,
+                followRequest: 0,
+                insets: .zero,
+                isDark: false
+            )
+            _ = await ReaderSpokenPassagePage.show(passage, mustFollow: false, on: page)
+            let highlighted = try await page.callJavaScript(
+                "return [...CSS.highlights.get('stower-speech')].map((range) => range.toString()).join();"
+            ) as? String
+            // What is not in the article leaves the last passage lit.
+            #expect(highlighted == "Block 9")
+        }
+    }
+
     // MARK: In the reader
 
     @Test
@@ -142,18 +177,20 @@ struct ReaderRelatedTests {
             $0.reader = ReaderFeature.State(itemID: UUID(3), appearance: $0.cachedAppearance)
             $0.library.openItemID = UUID(3)
         }
-        await store.skipInFlightEffects()
+        await store.skipInFlightEffects(strict: false)
     }
 
     @Test
     func theShelfIsChosenWhenTheAppOpensAndWhenItComesBack() async {
         let days = LockIsolated([String]())
+        let now = LockIsolated(Date(timeIntervalSince1970: 0))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
         let store = TestStore(initialState: AppFeature.State()) {
             AppFeature()
         } withDependencies: {
-            $0.calendar = Calendar(identifier: .gregorian)
-            $0.calendar.timeZone = .gmt
-            $0.date.now = Date(timeIntervalSince1970: 0)
+            $0.date = DateGenerator { now.value }
+            $0.libraryShelfDay = { [calendar] in LibraryShelfDay(now.value, calendar: calendar) }
             $0.stowerRepository.related.prepareShelf = { day in
                 days.withValue { $0.append(day.key) }
                 throw CancellationError()
@@ -162,10 +199,10 @@ struct ReaderRelatedTests {
         store.exhaustivity = .off
         await store.send(.startupFinished)
         await store.send(.sceneDidEnterBackground)
-        await store.skipInFlightEffects()
-        store.dependencies.date.now = Date(timeIntervalSince1970: 86_400)
+        await store.skipInFlightEffects(strict: false)
+        now.setValue(Date(timeIntervalSince1970: 86_400))
         await store.send(.sceneDidBecomeActive)
-        await store.skipInFlightEffects()
+        await store.skipInFlightEffects(strict: false)
         #expect(days.value.last == "1970-01-02")
     }
 }

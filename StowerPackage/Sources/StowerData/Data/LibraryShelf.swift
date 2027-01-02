@@ -128,6 +128,8 @@ extension RelatedRepository {
     private static func shelfCandidates(_ day: LibraryShelfDay, _ db: Database) throws -> [UUID] {
         let unreadSince = day.date.addingTimeInterval(-daysUnread * LibraryShelfDay.oneDay)
         let readBefore = day.date.addingTimeInterval(-daysSinceStarredRead * LibraryShelfDay.oneDay)
+        // The library syncs when an article was last changed and not when it
+        // was read. This device knows when it was opened.
         return try SavedItemSyncTable
             .where {
                 $0.deletedAt.is(nil)
@@ -137,19 +139,24 @@ extension RelatedRepository {
                             .select(\.itemID)
                     )
             }
-            .leftJoin(ItemStorageLocalTable.all) { $0.id.eq($1.itemID) }
-            .where { items, storage in
-                // The library syncs when an article was last changed and not
-                // when it was read. This device knows when it was opened.
-                let lastSeen = storage.lastOpenedAt ?? items.updatedAt
-                return (!items.isRead && items.createdAt < unreadSince
-                    && (storage.lastOpenedAt ?? items.createdAt) < unreadSince)
-                    || (items.isRead && items.isStarred && lastSeen < readBefore)
+            .where { items in
+                let isForgotten = !items.isRead
+                    && items.createdAt < unreadSince
+                    && !items.id.in(opened(since: unreadSince))
+                let wasReadLongAgo = !items.id.in(opened(since: readBefore))
+                    && (items.updatedAt < readBefore || items.id.in(opened(since: .distantPast)))
+                return isForgotten || (items.isRead && items.isStarred && wasReadLongAgo)
             }
             // So that the same chance picks the same articles.
-            .order { items, _ in items.id }
-            .select { items, _ in items.id }
+            .order(by: \.id)
+            .select(\.id)
             .fetchAll(db)
+    }
+
+    private static func opened(since date: Date) -> Select<UUID, ItemStorageLocalTable, ()> {
+        ItemStorageLocalTable
+            .where { ($0.lastOpenedAt ?? Date.distantPast) > date }
+            .select(\.itemID)
     }
 
     private static func relatedToRecentReading(_ day: LibraryShelfDay, _ db: Database) throws -> Set<UUID> {
@@ -157,11 +164,7 @@ extension RelatedRepository {
         return Set(
             try RelatedArticleLocalTable
                 .where {
-                    $0.relatedID.in(
-                        ItemStorageLocalTable
-                            .where { ($0.lastOpenedAt ?? Date.distantPast) >= recently }
-                            .select(\.itemID)
-                    )
+                    $0.relatedID.in(opened(since: recently))
                 }
                 .select(\.itemID)
                 .fetchAll(db)

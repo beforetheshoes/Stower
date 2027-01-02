@@ -160,6 +160,7 @@ struct LibraryShelfTests {
         #expect(!state.showsShelf)
     }
 
+    @MainActor
     @Test
     func aCardSaysWhenItWasSaved() {
         let article = ShelfArticle(id: UUID(1), title: "One", savedAt: Self.today, siteName: "Harbor News", isStarred: true)
