@@ -3,8 +3,9 @@
 # Xcode Cloud runs tests on a machine that has the ci_scripts folder but not
 # the rest of the repository. CopyPolicyTests and ClipboardConsolidationTests
 # read the package's source files, so put those files back where the tests look
-# for them. ci_scripts/PackageSources is a symbolic link to the sources, which
-# Xcode Cloud makes available on the test machine.
+# for them. AppInfoPlistTests reads the app's Info.plist. PackageSources and
+# App-Info.plist in ci_scripts are symbolic links, which Xcode Cloud makes
+# available on the test machine.
 
 set -eu
 
@@ -12,7 +13,13 @@ set -eu
 
 scripts=$(cd "$(dirname "$0")" && pwd)
 sources="$scripts/PackageSources"
-destination="${CI_PRIMARY_REPOSITORY_PATH:-$(dirname "$scripts")}/StowerPackage/Sources"
+repository="${CI_PRIMARY_REPOSITORY_PATH:-$(dirname "$scripts")}"
+destination="$repository/StowerPackage/Sources"
+
+if [ ! -f "$repository/Stower/Info.plist" ]; then
+    mkdir -p "$repository/Stower"
+    cp -L "$scripts/App-Info.plist" "$repository/Stower/Info.plist"
+fi
 
 if [ -d "$destination/StowerFeatureV2" ]; then
     echo "Package sources are already in $destination"
