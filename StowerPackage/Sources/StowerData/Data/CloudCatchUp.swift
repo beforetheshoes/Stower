@@ -106,22 +106,36 @@ actor CloudCatchUp {
     /// The edit time of each version already asked for. Asking saves the
     /// record again, so asking twice could keep two devices at it for good.
     private var asked = [CKRecord.ID: Int64]()
+    private var accountChanges = 0
 
     init(database: any DatabaseWriter, source: CloudRecordSource) {
         self.database = database
         self.source = source
     }
 
+    /// Call this when the iCloud account changes: the next run compares
+    /// everything, and one that is under way is dropped.
+    func startOver() {
+        position = nil
+        asked = [:]
+        accountChanges += 1
+    }
+
     /// Returns how many records were added or are being merged. Anything above
     /// zero leaves changes in the sync engine's queue that need sending.
     func run() async throws -> Int {
+        let account = accountChanges
         let changes = try await source.changes(position)
         let behind = try await recordsBehind(changes.tags)
+        try checkAccount(is: account)
         var count = 0
         for start in stride(from: 0, to: behind.count, by: Self.batchSize) {
             let batch = Array(behind[start..<min(start + Self.batchSize, behind.count)])
             let records = try await source.records(batch)
-            for (record, outcome) in try await bringIn(records) where outcome != .upToDate {
+            try checkAccount(is: account)
+            let outcomes = try await bringIn(records)
+            try checkAccount(is: account)
+            for (record, outcome) in outcomes where outcome != .upToDate {
                 count += 1
                 if outcome == .asked {
                     asked[record.recordID] = Self.editTime(of: record)
@@ -134,6 +148,10 @@ actor CloudCatchUp {
             kCatchUpLogger.info("CloudKit: caught up on \(count) records the sync engine missed")
         }
         return count
+    }
+
+    private func checkAccount(is account: Int) throws {
+        guard account == accountChanges else { throw CancellationError() }
     }
 
     /// The records whose version here is not the one iCloud has.

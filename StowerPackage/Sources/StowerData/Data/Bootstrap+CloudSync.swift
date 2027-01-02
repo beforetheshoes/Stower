@@ -20,7 +20,12 @@ extension StowerDatabase {
         continuation.yield(.starting)
 
         do {
-            let delegate = syncEngineDelegate ?? StowerSyncEngineDelegate { continuation.yield($0) }
+            let catchUp = recordSource.map { CloudCatchUp(database: database, source: $0) }
+            let delegate = syncEngineDelegate ?? StowerSyncEngineDelegate {
+                await catchUp?.startOver()
+            } emit: { status in
+                continuation.yield(status)
+            }
             // TagSyncTable and ItemTagSyncTable are fully self-contained
             // sync tables — unlike SavedPDFContentSyncTable (which has
             // _hydratePDFItemsFromSyncedContent), they have no post-receive
@@ -48,7 +53,6 @@ extension StowerDatabase {
                 delegate: delegate
             )
 
-            let catchUp = recordSource.map { CloudCatchUp(database: database, source: $0) }
             let coordinator = CloudSyncCoordinator(
                 syncNow: {
                     try await syncEngine.syncChanges()

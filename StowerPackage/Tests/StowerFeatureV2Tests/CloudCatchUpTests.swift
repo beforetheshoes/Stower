@@ -20,14 +20,24 @@ struct CloudCatchUpTests {
     private final class Cloud: Sendable {
         let records = LockIsolated<[CKRecord.ID: CKRecord]>([:])
         let fetches = LockIsolated<[[CKRecord.ID]]>([])
+        /// Where each run asked to carry on from.
+        let positions = LockIsolated<[CKServerChangeToken?]>([])
+        /// Handed out as the place to carry on from.
+        let position = LockIsolated<CKServerChangeToken?>(nil)
+        let whileFetching = LockIsolated<(@Sendable () async -> Void)?>(nil)
 
         var source: CloudRecordSource {
             CloudRecordSource(
-                changes: { _ in
-                    .init(tags: self.records.value.compactMapValues(\.recordChangeTag), position: nil)
+                changes: { since in
+                    self.positions.withValue { $0.append(since) }
+                    return .init(
+                        tags: self.records.value.compactMapValues(\.recordChangeTag),
+                        position: self.position.value
+                    )
                 },
                 records: { ids in
                     self.fetches.withValue { $0.append(ids) }
+                    await self.whileFetching.value?()
                     return self.records.withValue { records in ids.compactMap { records[$0] } }
                 }
             )
@@ -295,6 +305,78 @@ struct CloudCatchUpTests {
 
         #expect(try await catchUp.run() == 0)
         #expect(try await items(in: database).isEmpty)
+    }
+
+    // MARK: - Another iCloud account
+
+    /// Only CloudKit hands these out, so there is no public way to make one.
+    private func makePosition() throws -> CKServerChangeToken {
+        let type: AnyObject = CKServerChangeToken.self
+        let empty = try #require(type.perform(NSSelectorFromString("alloc")))
+        let token = try #require(
+            empty.takeUnretainedValue().perform(NSSelectorFromString("initWithData:"), with: Data("position".utf8))
+        )
+        return try #require(token.takeUnretainedValue() as? CKServerChangeToken)
+    }
+
+    @Test(arguments: [
+        CKSyncEngine.Event.AccountChange.ChangeType.signOut(previousUser: CKRecord.ID(recordName: "old")),
+        .switchAccounts(previousUser: CKRecord.ID(recordName: "old"), currentUser: CKRecord.ID(recordName: "new")),
+    ])
+    func anotherAccountIsComparedFromTheStart(
+        _ change: CKSyncEngine.Event.AccountChange.ChangeType
+    ) async throws {
+        let position = try makePosition()
+        cloud.position.setValue(position)
+        let sync = StowerDatabase.makeCloudSyncClient(
+            database: try StowerDatabase.makeDatabase(),
+            syncEngineDelegate: nil,
+            recordSource: cloud.source
+        )
+        let engine = try #require(sync.syncEngine)
+        try await sync.client.sendChanges()
+        try await sync.client.sendChanges()
+        #expect(cloud.positions.value == [nil, position])
+
+        // The engine tells its delegate, which it does not let anyone else see.
+        let delegate = try #require(Mirror(reflecting: engine).descendant("delegate") as? any SyncEngineDelegate)
+        await delegate.syncEngine(engine, accountChanged: change)
+        try await sync.client.sendChanges()
+
+        #expect(cloud.positions.value == [nil, position, nil])
+    }
+
+    @Test
+    func aChangeIsAskedForAgainWithAnotherAccount() async throws {
+        let (_, catchUp, engine) = try makeCatchUp()
+        defer { withExtendedLifetime(engine) {} }
+        try cloud.save(UUID(1), title: "article")
+        #expect(try await catchUp.run() == 1)
+        try cloud.save(UUID(1), title: "article", isStarred: true, tag: "2")
+        #expect(try await catchUp.run() == 1)
+        #expect(try await catchUp.run() == 0)
+
+        await catchUp.startOver()
+
+        #expect(try await catchUp.run() == 1)
+    }
+
+    /// The run was about the old account, so nothing of it may be kept.
+    @Test
+    func aRunTheAccountChangesDuringIsDropped() async throws {
+        let (database, catchUp, engine) = try makeCatchUp()
+        defer { withExtendedLifetime(engine) {} }
+        let position = try makePosition()
+        cloud.position.setValue(position)
+        try cloud.save(UUID(1), title: "article")
+        cloud.whileFetching.setValue { await catchUp.startOver() }
+
+        await #expect(throws: CancellationError.self) { try await catchUp.run() }
+        #expect(try await items(in: database).isEmpty)
+
+        cloud.whileFetching.setValue(nil)
+        #expect(try await catchUp.run() == 1)
+        #expect(cloud.positions.value == [nil, nil])
     }
 
     // MARK: - Status
