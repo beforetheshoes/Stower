@@ -6,6 +6,11 @@ import SQLiteData
 public struct AppFeature {
     public init() {}
 
+    enum EarlyArrival: Equatable {
+        case link(URL, tag: String?)
+        case file(URL)
+    }
+
     @ObservableState
     public struct State: Equatable {
         public var sidebar = SidebarFeature.State()
@@ -30,6 +35,9 @@ public struct AppFeature {
         /// iOS started Stower in the background. Startup waits until it is
         /// opened.
         var startupPending = false
+        /// Links and files handed to Stower before it was active, when the
+        /// library cannot be written to yet. The activation takes them on.
+        var arrivedEarly = [EarlyArrival]()
         /// When this run of the app first appeared.
         var launchedAt: Date?
         public var ingestion = IngestionFeature.State()
@@ -515,6 +523,15 @@ public struct AppFeature {
                     state.startupMaintenancePending = false
                     effects.append(startupMaintenance(state: state))
                 }
+                effects += state.arrivedEarly.map { arrival in
+                    switch arrival {
+                    case let .link(url, tag):
+                        .send(.browserExtensionURLReceived(url, tag: tag))
+                    case .file(let url):
+                        .send(.fileOpened(url))
+                    }
+                }
+                state.arrivedEarly = []
                 // The link can arrive just before the activation, while the
                 // database is still suspended.
                 if let jobID = state.sharedSaveToOpen {
@@ -528,6 +545,10 @@ public struct AppFeature {
                 return .merge(effects)
 
             case let .browserExtensionURLReceived(url, tag):
+                guard !state.isSceneInBackground else {
+                    state.arrivedEarly.append(.link(url, tag: tag))
+                    return .none
+                }
                 return .send(.library(.saveExternalURL(url, tag: tag)))
 
             case .sharedSaveOpened(let jobID):
@@ -568,6 +589,10 @@ public struct AppFeature {
                 }
 
             case .fileOpened(let url):
+                guard !state.isSceneInBackground else {
+                    state.arrivedEarly.append(.file(url))
+                    return .none
+                }
                 return .run { send in
                     do {
                         let file = try IncomingFile.stage(url)
