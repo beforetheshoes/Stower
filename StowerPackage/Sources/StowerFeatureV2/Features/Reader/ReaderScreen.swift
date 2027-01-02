@@ -92,7 +92,10 @@ public struct ReaderScreen: View {
             // nav/window bar automatically on iOS 26 / macOS 26, and the
             // reader's chosen background (`store.appearance.backgroundColor`
             // on line 33) still shows through under it.
-            .task(id: store.itemID) { store.send(.load) }
+            .task(id: store.itemID) {
+                store.send(.load)
+                store.send(.related(.appeared))
+            }
             .readerOrganizePresentations(store.scope(\.organize, action: \.organize), palette: palette)
             .alert($store.scope(state: \.alert, action: \.alert))
             .sheet(item: $store.scope(state: \.inlineEmbedURL, action: \.inlineEmbedURL)) { embedStore in
@@ -550,6 +553,8 @@ public struct ReaderScreen: View {
                     scrollRequest: store.scrollRequest,
                     contents: store.contents,
                     runsPageScripts: item.renderFormat == .webView,
+                    related: store.related.articles,
+                    onOpenRelated: { store.send(.related(.articleTapped($0))) },
                     onOpenInlineEmbed: { urlString in
                         store.send(.openInlineWebEmbed(urlString))
                     },

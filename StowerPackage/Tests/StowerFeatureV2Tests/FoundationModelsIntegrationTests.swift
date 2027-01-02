@@ -127,5 +127,5 @@ struct FoundationModelsIntegrationTests {
 }
 
 /// Disabled — and reported as skipped, not passed — unless opted in.
-private let kFoundationModelTestsEnabled =
+let kFoundationModelTestsEnabled =
     ProcessInfo.processInfo.environment["STOWER_RUN_FOUNDATION_MODEL_TESTS"] == "1"

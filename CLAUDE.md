@@ -22,7 +22,8 @@ Open `Stower.xcworkspace` and use the unified `Stower` scheme for both iOS and m
 - Inject clocks, UUIDs, and coordination boundaries. Use actors for shared mutable background state and `@MainActor` only for UI/session state.
 - Do not use `@unchecked Sendable` in application code or blanket module-wide main-actor isolation.
 - Keep WebKit as the offline reader. Use native PDF presentation for original PDFs.
-- Keep Foundation Models on-device and cancel work when its reader panel closes.
+- Keep Foundation Models on-device. Work that a reader panel started is cancelled when the panel closes. Briefs and topics for saved articles are made one at a time by `BriefQueueFeature`, which is cancelled when the app goes to the background and carries on from what the database says is left.
+- What the model writes is checked in plain code before it is saved, and nothing it guesses is shown as a fact about the reader.
 - Add Swift Testing coverage for reducer behavior and persistence changes.
 
 ## Commands

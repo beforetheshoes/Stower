@@ -166,7 +166,7 @@ extension StowerRepository {
     }
 
     /// The text is all there, whether or not the offline copy was made.
-    private static let briefableStatuses = [
+    static let briefableStatuses = [
         "available",
         "partial",
         ProvisionalContentStatus.captureFailed,

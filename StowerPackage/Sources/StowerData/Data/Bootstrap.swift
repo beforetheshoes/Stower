@@ -330,6 +330,34 @@ public enum StowerDatabase {
                 ) STRICT
                 """#)
         }
+        migrator.registerMigration("add-related-articles") { db in
+            for (name, columns) in [
+                ("articleTopicsLocalTables", #"""
+                    "itemID" TEXT PRIMARY KEY NOT NULL, "version" INTEGER NOT NULL, "subject" TEXT,
+                    "topics" TEXT NOT NULL DEFAULT '[]', "meaning" BLOB NOT NULL,
+                    "topicMeaning" BLOB NOT NULL, "updatedAt" TEXT NOT NULL
+                    """#),
+                ("relatedArticleLocalTables", #"""
+                    "itemID" TEXT NOT NULL, "likeness" REAL NOT NULL,
+                    "relatedID" TEXT NOT NULL REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE,
+                    PRIMARY KEY("itemID", "relatedID")
+                    """#),
+                ("libraryShelfLocalTables", #"""
+                    "itemID" TEXT PRIMARY KEY NOT NULL, "shownOn" TEXT NOT NULL,
+                    "position" INTEGER NOT NULL DEFAULT 0, "isDismissed" INTEGER NOT NULL DEFAULT 0
+                    """#),
+            ] {
+                try db.execute(sql: #"""
+                    CREATE TABLE IF NOT EXISTS "\#(name)" (\#(columns),
+                      FOREIGN KEY("itemID") REFERENCES "savedItemSyncTables"("id") ON DELETE CASCADE
+                    ) STRICT
+                    """#)
+            }
+            try db.execute(sql: #"""
+                CREATE INDEX IF NOT EXISTS "idx_relatedArticleLocalTables_relatedID"
+                ON "relatedArticleLocalTables"("relatedID", "itemID")
+                """#)
+        }
         return migrator
     }
 

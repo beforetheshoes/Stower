@@ -133,6 +133,44 @@ nonisolated public struct ArticleBriefLocalTable: Hashable, Identifiable, Sendab
     public var id: UUID { itemID }
 }
 
+/// What an article is about, kept to compare it with others. Local only.
+@Table
+nonisolated public struct ArticleTopicsLocalTable: Hashable, Identifiable, Sendable {
+    @Column(primaryKey: true)
+    public let itemID: UUID
+    public var version: Int
+    public var subject: String?
+    @Column(as: [String].JSONRepresentation.self)
+    public var topics: [String]
+    /// A vector of 32-bit floats; see `ArticleTopics`.
+    public var meaning: Data
+    public var topicMeaning: Data
+    public var updatedAt: Date
+
+    public var id: UUID { itemID }
+}
+
+/// Two articles that go together, kept once in each direction. Local only.
+@Table
+nonisolated public struct RelatedArticleLocalTable: Hashable, Sendable {
+    public var itemID: UUID
+    public var relatedID: UUID
+    public var likeness: Double
+}
+
+/// An older save that was offered above the Inbox, and the day it was. Local
+/// only, as is turning one down.
+@Table
+nonisolated public struct LibraryShelfLocalTable: Hashable, Identifiable, Sendable {
+    @Column(primaryKey: true)
+    public let itemID: UUID
+    public var shownOn: String
+    public var position: Int
+    public var isDismissed: Bool
+
+    public var id: UUID { itemID }
+}
+
 /// The notice about an incomplete article that the reader has closed. Local
 /// only, as what a capture is missing is up to the device that made it. It
 /// keeps the words of the notice, so that a refresh that goes wrong in another

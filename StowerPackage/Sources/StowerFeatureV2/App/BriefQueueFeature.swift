@@ -40,6 +40,8 @@ public struct BriefQueueFeature {
 
     @Dependency(\.articleBriefClient)
     var client
+    @Dependency(\.articleTopicsClient)
+    var topicsClient
     @Dependency(\.briefConditions)
     var conditions
     @Dependency(\.continuousClock)
@@ -98,6 +100,7 @@ public struct BriefQueueFeature {
         state.needsAnotherRun = false
         let worker = BriefQueueWorker(
             work: BriefWork(client: client, repository: repository),
+            topicsClient: topicsClient,
             conditions: conditions
         ) { [date] in date.now }
         return .merge(

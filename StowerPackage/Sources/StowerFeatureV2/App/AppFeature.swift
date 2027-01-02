@@ -438,7 +438,8 @@ public struct AppFeature {
                     ingestionFeature
                         .reduce(into: &state.ingestion, action: .sceneDidEnterBackground)
                         .map(Action.ingestion),
-                    runBriefQueue(.sceneDidEnterBackground, state: &state)
+                    runBriefQueue(.sceneDidEnterBackground, state: &state),
+                    runShelf(.sceneDidEnterBackground, state: &state)
                 )
 
             case .lastArticleRestored(let itemID):
@@ -469,7 +470,10 @@ public struct AppFeature {
             case .startupFinished:
                 state.startupFinished = true
                 state.startupErrorMessage = nil
-                return runBriefQueue(.workMayBeWaiting, state: &state)
+                return .merge(
+                    runBriefQueue(.workMayBeWaiting, state: &state),
+                    state.isSceneInBackground ? .none : runShelf(.dayMayHaveChanged, state: &state)
+                )
 
             case .startupFailed(let message):
                 state.startupFinished = true
@@ -508,6 +512,7 @@ public struct AppFeature {
                 var effects: [EffectOf<Self>] = [
                     .send(.ingestion(.drainRequested)),
                     runBriefQueue(.sceneDidBecomeActive, state: &state),
+                    state.startupFinished ? runShelf(.dayMayHaveChanged, state: &state) : .none,
                 ]
                 // Anything the background transition cut short runs now.
                 if state.startupMaintenancePending {
@@ -841,6 +846,16 @@ public struct AppFeature {
             case .settings(.makesBriefsChanged):
                 return runBriefQueue(.settingChanged, state: &state)
 
+            case .settings(.showsShelfChanged):
+                return runShelf(.dayMayHaveChanged, state: &state)
+
+            case .library(.shelf(.articleTapped(let itemID))),
+                 .reader(.presented(.related(.articleTapped(let itemID)))):
+                guard state.reader?.itemID != itemID else { return .none }
+                // Not part of a list, so there is no next or previous.
+                state.readerQueue = [itemID]
+                return openReader(itemID, state: &state)
+
             case .library, .settings, .reader, .ingestion, .sync, .briefQueue, .siteVerification:
                 return .none
             }
@@ -864,6 +879,13 @@ public struct AppFeature {
         briefQueueFeature
             .reduce(into: &state.briefQueue, action: action)
             .map(Action.briefQueue)
+    }
+
+    /// The shelf's, in the same pass for the same reason.
+    private func runShelf(_ action: LibraryShelfFeature.Action, state: inout State) -> EffectOf<Self> {
+        LibraryShelfFeature()
+            .reduce(into: &state.library.shelf, action: action)
+            .map { .library(.shelf($0)) }
     }
 
     enum CancelID {

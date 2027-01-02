@@ -15,6 +15,7 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
     var reportProgress: @MainActor (ReaderProgressReport) -> Void = { _ in }
     var playVideo: @MainActor () -> Void = {}
     var enlargeImage: @MainActor () -> Void = {}
+    var openRelated: @MainActor (UUID) -> Void = { _ in }
     /// Whether the page's own scripts run. Stower's always do.
     var runsPageScripts = true
 
@@ -51,6 +52,10 @@ struct ReaderNavigationDecider: WebPage.NavigationDeciding {
                 playVideo()
             case ReaderImageTap.host:
                 enlargeImage()
+            case ReaderRelatedSection.host:
+                if let itemID = ReaderRelatedSection.itemID(from: url) {
+                    openRelated(itemID)
+                }
             default:
                 break
             }
@@ -216,6 +221,7 @@ enum ReaderWebPageFactory {
         reportProgress: @MainActor @escaping (ReaderProgressReport) -> Void = { _ in },
         playVideo: @MainActor @escaping () -> Void = {},
         enlargeImage: @MainActor @escaping () -> Void = {},
+        openRelated: @MainActor @escaping (UUID) -> Void = { _ in },
         runsPageScripts: Bool = true
     ) -> WebPage {
         ReaderPagePool.shared.take(
@@ -226,6 +232,7 @@ enum ReaderWebPageFactory {
                 reportProgress: reportProgress,
                 playVideo: playVideo,
                 enlargeImage: enlargeImage,
+                openRelated: openRelated,
                 runsPageScripts: runsPageScripts
             )
         )
@@ -260,7 +267,9 @@ enum ReaderWebPageFactory {
             // viewport. Hits 1 when the end is on screen.
             function currentFraction() {
                 var root = document.documentElement;
-                var total = Math.max(root.scrollHeight, 1);
+                // What is offered after the article is not part of it.
+                var related = document.getElementById('\(ReaderRelatedSection.elementID)');
+                var total = Math.max(root.scrollHeight - (related ? related.offsetHeight : 0), 1);
                 var seen = (window.scrollY || root.scrollTop || 0) + window.innerHeight;
                 var f = seen / total;
                 if (f > 0.995) { f = 1; }

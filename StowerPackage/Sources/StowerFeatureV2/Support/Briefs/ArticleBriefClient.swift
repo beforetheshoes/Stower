@@ -5,9 +5,9 @@ import StowerData
 
 /// Makes briefs with the on-device model.
 ///
-/// All use of the model goes through this client, so that reducers and their tests never
-/// touch Foundation Models. Whether it can run at all is `ArticleAIClient`'s
-/// to say.
+/// All use of the model goes through this client, so that reducers and their
+/// tests never touch Foundation Models. Whether it can run at all is
+/// `ArticleAIClient`'s to say.
 public struct ArticleBriefClient: Sendable {
     public var make: @Sendable (
         _ request: ArticleBriefRequest,
@@ -60,7 +60,7 @@ private struct GuidedBrief {
 }
 
 extension BriefModel {
-    private static let systemModel = SystemLanguageModel(
+    static let systemModel = SystemLanguageModel(
         useCase: .general,
         guardrails: .permissiveContentTransformations
     )
@@ -141,7 +141,7 @@ extension BriefModel {
     }
 
     /// Turns the framework's errors into the few that matter here.
-    private static func mappingErrors<Value>(
+    static func mappingErrors<Value>(
         _ work: () async throws -> sending Value
     ) async throws -> sending Value {
         do {

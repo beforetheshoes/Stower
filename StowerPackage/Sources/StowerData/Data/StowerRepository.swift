@@ -96,6 +96,8 @@ public struct StowerRepository: Sendable {
     /// Keeps a brief whose article was written again with the same text.
     /// Returns whether there is nothing more to do for the article.
     public var keepUnchangedBrief: @Sendable (_ itemID: UUID, _ promptVersion: Int) async throws -> Bool
+    /// Which of the library's articles go together.
+    public var related: RelatedRepository
     /// Soft-deletes an item (moves it to the Recently Deleted list).
     /// Retained for backwards compatibility with all existing call sites.
     public var deleteItem: @Sendable (UUID) async throws -> Void
@@ -251,6 +253,7 @@ extension StowerRepository {
             saveBriefFailure: { _, _, _ in },
             nextBriefCandidate: { _, _ in nil },
             keepUnchangedBrief: { _, _ in false },
+            related: .none,
             deleteItem: { _ in },
             saveReadingProgress: { _, _ in },
             setReadStatus: { _, _ in },
@@ -428,6 +431,7 @@ extension StowerRepository {
             saveBriefFailure: _saveBriefFailure(database: database),
             nextBriefCandidate: _nextBriefCandidate(database: database),
             keepUnchangedBrief: _keepUnchangedBrief(database: database),
+            related: .live(database: database),
             deleteItem: cachedDeleteItem,
             saveReadingProgress: _saveReadingProgress(database: database, scheduleSync: scheduleSync),
             setReadStatus: _setReadStatus(database: database, scheduleSync: scheduleSync),

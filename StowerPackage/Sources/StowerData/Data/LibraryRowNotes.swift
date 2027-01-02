@@ -17,12 +17,15 @@ public struct LibraryRowNote: Equatable, Sendable {
 /// Counted from the library, never guessed.
 public enum LibraryRowReason: Equatable, Sendable {
     case starredAuthor(String, count: Int)
+    case relatedToStarred(count: Int)
     case starredSite(String, count: Int)
 
     public var text: String {
         switch self {
         case let .starredAuthor(author, count):
             count == 1 ? "You starred an article by \(author)" : "You starred \(count) articles by \(author)"
+        case .relatedToStarred(let count):
+            count == 1 ? "Related to an article you starred" : "Related to \(count) articles you starred"
         case let .starredSite(site, count):
             "You starred \(count) articles from \(site)"
         }
@@ -53,8 +56,19 @@ extension LibraryQueries {
                 .select { ($0.author, $0.siteName) }
                 .fetchAll(db)
         )
+        let related = Dictionary(
+            uniqueKeysWithValues: try RelatedArticleLocalTable
+                .group(by: \.itemID)
+                .where { $0.itemID.in(unread.map(\.id)) }
+                .join(SavedItemSyncTable.where { $0.isStarred && $0.deletedAt.is(nil) }) { $0.relatedID.eq($1.id) }
+                .select { related, items in (related.itemID, items.id.count()) }
+                .fetchAll(db)
+        )
         for item in unread {
-            guard let reason = starred.reason(author: item.author, siteName: item.siteName) else { continue }
+            guard let reason = starred.author(item.author, siteName: item.siteName)
+                ?? related[item.id].map({ .relatedToStarred(count: $0) })
+                ?? starred.site(item.siteName)
+            else { continue }
             notes[item.id, default: LibraryRowNote()].reason = reason
         }
         return notes
@@ -75,16 +89,18 @@ extension LibraryQueries {
             }
         }
 
-        func reason(author: String?, siteName: String?) -> LibraryRowReason? {
-            let site = Self.name(siteName)
-            if let author = Self.name(author), author.lowercased() != site?.lowercased(),
-               let count = authors[author.lowercased()] {
-                return .starredAuthor(author, count: count)
-            }
-            if let site, let count = sites[site.lowercased()], count >= minimumStarredFromSite {
-                return .starredSite(site, count: count)
-            }
-            return nil
+        func author(_ author: String?, siteName: String?) -> LibraryRowReason? {
+            guard let author = Self.name(author), author.lowercased() != Self.name(siteName)?.lowercased(),
+                  let count = authors[author.lowercased()]
+            else { return nil }
+            return .starredAuthor(author, count: count)
+        }
+
+        func site(_ siteName: String?) -> LibraryRowReason? {
+            guard let site = Self.name(siteName), let count = sites[site.lowercased()],
+                  count >= minimumStarredFromSite
+            else { return nil }
+            return .starredSite(site, count: count)
         }
 
         private static func name(_ raw: String?) -> String? {

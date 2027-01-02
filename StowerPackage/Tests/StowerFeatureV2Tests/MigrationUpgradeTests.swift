@@ -13,11 +13,12 @@ struct MigrationUpgradeTests {
         let names = StowerDatabase.makeMigrator().migrations
         #expect(names.first == "create-stower-v2-reader")
         #expect(
-            names.suffix(4) == [
+            names.suffix(5) == [
                 "add-ingestion-job-item",
                 "add-dismissed-notices",
                 "add-ingestion-job-tags",
                 "add-article-briefs",
+                "add-related-articles",
             ]
         )
         #expect(Set(names).count == names.count)

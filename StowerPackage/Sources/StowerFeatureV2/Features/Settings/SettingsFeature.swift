@@ -61,6 +61,8 @@ public struct SettingsFeature {
         /// Kept on this device, like the library's view options.
         @Shared(.makesBriefsAutomatically)
         var makesBriefs
+        @Shared(.showsLibraryShelf)
+        var showsShelf
         public var errorMessage: String?
         public var cloudSyncStatus: CloudSyncStatus = .starting
         public var diagnostics: SyncDiagnostics?
@@ -77,6 +79,7 @@ public struct SettingsFeature {
         case globalAutoDownloadChanged(Bool)
         case askForNewSourcesChanged(Bool)
         case makesBriefsChanged(Bool)
+        case showsShelfChanged(Bool)
         case save
         case saveFinished
         case saveFailed(String)
@@ -142,6 +145,10 @@ public struct SettingsFeature {
 
             case .makesBriefsChanged(let enabled):
                 state.$makesBriefs.withLock { $0 = enabled }
+                return .none
+
+            case .showsShelfChanged(let enabled):
+                state.$showsShelf.withLock { $0 = enabled }
                 return .none
 
             case .save:

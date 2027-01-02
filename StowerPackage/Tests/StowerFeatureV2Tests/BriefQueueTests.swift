@@ -38,10 +38,12 @@ struct BriefQueueTests {
     private func worker(
         _ repository: StowerRepository,
         conditions: BriefConditions = BriefConditions(isModelAvailable: { true }, hasPowerToSpare: { true }),
+        topics: @escaping @Sendable (TopicSource) async throws -> ArticleTopics = { _ in .none },
         make: @escaping @Sendable (ArticleBriefRequest) async throws -> ArticleBrief
     ) -> BriefQueueWorker {
         BriefQueueWorker(
             work: BriefWork(client: ArticleBriefClient { request, _ in try await make(request) }, repository: repository),
+            topicsClient: ArticleTopicsClient(topics: topics),
             conditions: conditions
         ) { Date(timeIntervalSince1970: 1000) }
     }
@@ -212,6 +214,36 @@ struct BriefQueueTests {
         .run()
         #expect(stop == .finished)
         #expect(try await repository.nextBriefCandidate(1, []) == nil)
+    }
+
+    @Test
+    func articlesAreFiledAfterTheBriefsReadOnesToo() async throws {
+        let (database, repository) = try makeRepository()
+        let read = try await save("Read", in: repository, database, day: 1)
+        try await repository.setReadStatus(read, true)
+        let new = try await save("New", in: repository, database, day: 2)
+        let topics = ArticleTopics(subject: "space", topics: ["moon"], meaning: [1], topicMeaning: [1])
+        let asked = LockIsolated([String]())
+        let worker = worker(repository) { source in
+            asked.withValue { $0.append(source.text) }
+            return topics
+        } make: { [brief] _ in brief }
+        #expect(await worker.run() == .finished)
+        #expect(asked.value.first == "A keeper climbs a tower.\nIt is dark.")
+        #expect(asked.value.count == 2)
+        #expect(try await repository.related.articles(new, 3).map(\.id) == [read])
+    }
+
+    @Test
+    func aBusyModelKeepsWhatWasFiledBeforeIt() async throws {
+        let (database, repository) = try makeRepository()
+        for day in 1...2 { _ = try await save("Article \(day)", in: repository, database, day: Double(day)) }
+        let worker = worker(repository) { source in
+            guard source.title == "Article 2" else { throw BriefModelError.rateLimited(until: nil) }
+            return .none
+        } make: { [brief] _ in brief }
+        #expect(await worker.run() == .waiting(BriefQueueWorker.recheck))
+        #expect(try await repository.related.nextUnfiled(1, [])?.title == "Article 1")
     }
 
     @Test

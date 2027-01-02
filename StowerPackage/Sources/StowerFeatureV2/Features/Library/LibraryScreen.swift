@@ -83,6 +83,12 @@ public struct LibraryScreen: View {
             }
             #endif
 
+            if store.showsShelf {
+                LibraryShelfView(store: store.scope(\.shelf, action: \.shelf))
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
+            }
+
             if store.sortOrder == .newestFirst {
                 pendingSaveRows
             }
