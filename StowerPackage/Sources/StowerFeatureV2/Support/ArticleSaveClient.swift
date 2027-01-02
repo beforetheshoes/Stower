@@ -131,15 +131,21 @@ public struct ArticleSaveClient: Sendable {
                     expectedCaptureID: synced.manifest.captureID,
                     for: itemID
                 )
+                try await CapturedText.record(for: itemID, in: repository)
                 try await repository.markArticleCaptureInstalled(
                     itemID,
                     synced.manifest.captureID,
                     synced.manifest.version
                 )
+                let metadata = ArticleCapturePackage.metadata(for: itemID)
+                try await repository.updateLocalContentStatus(
+                    itemID,
+                    metadata?.completeness == .partial ? "partial" : "available",
+                    nil
+                )
                 guard let item = try await repository.loadItem(itemID) else {
                     throw ArticleSaveError.itemNoLongerExists
                 }
-                let metadata = ArticleCapturePackage.metadata(for: itemID)
                 return ArticleSaveResult(
                     item: item,
                     state: metadata?.completeness == .partial ? .partial : .ready,

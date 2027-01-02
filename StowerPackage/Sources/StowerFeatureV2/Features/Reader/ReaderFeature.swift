@@ -356,7 +356,10 @@ public struct ReaderFeature {
                                 : nil
                             async let document = repository.loadReaderDocument(id)
                             async let sourceHTML = repository.loadSourceHTML(id)
-                            let loadedDoc = try await document
+                            var loadedDoc = try await document
+                            if loadedDoc == nil {
+                                loadedDoc = try await CapturedText.record(for: id, in: repository)
+                            }
                             let loadedHTML = try await sourceHTML
                             await send(.loaded(loadedItem, loadedDoc, loadedHTML))
                         } catch {

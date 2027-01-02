@@ -52,6 +52,15 @@ public struct StowerRepository: Sendable {
     public var saveArticleCapture: @Sendable (WebCaptureManifest, [WebCaptureChunk]) async throws -> Void
     public var loadArticleCapture: @Sendable (UUID) async throws -> SyncedWebCapture?
     public var markArticleCaptureInstalled: @Sendable (UUID, UUID, Int) async throws -> Void
+    /// Stores the text that came with a captured page, unless the item
+    /// already has its text.
+    public var saveCapturedText: @Sendable (
+        _ itemID: UUID,
+        _ document: ReaderDocument,
+        _ plainText: String
+    ) async throws -> Void
+    /// Items whose captured page is installed but whose text was not stored.
+    public var fetchItemsMissingCapturedText: @Sendable () async throws -> [UUID]
     /// Forgets the page captured for an item, on every device. Returns
     /// whether there was one.
     public var removeArticleCapture: @Sendable (UUID) async throws -> Bool
@@ -213,6 +222,8 @@ extension StowerRepository {
             saveArticleCapture: { _, _ in },
             loadArticleCapture: { _ in nil },
             markArticleCaptureInstalled: { _, _, _ in },
+            saveCapturedText: { _, _, _ in },
+            fetchItemsMissingCapturedText: { [] },
             removeArticleCapture: { _ in false },
             upsertMedia: { _, _ in },
             loadSummary: { _, _, _ in nil },
@@ -382,6 +393,8 @@ extension StowerRepository {
             saveArticleCapture: _saveArticleCapture(database: database, scheduleSync: scheduleSync),
             loadArticleCapture: _loadArticleCapture(database: database),
             markArticleCaptureInstalled: _markArticleCaptureInstalled(database: database),
+            saveCapturedText: _saveCapturedText(database: database),
+            fetchItemsMissingCapturedText: _fetchItemsMissingCapturedText(database: database),
             removeArticleCapture: _removeArticleCapture(database: database, scheduleSync: scheduleSync),
             upsertMedia: _upsertMedia(database: database),
             loadSummary: _loadSummary(database: database),
